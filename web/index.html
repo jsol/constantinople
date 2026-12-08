@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Constantinopel</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Constantinopel</h1>
+    <span id="game-label"></span>
+    <span id="conn" class="conn off">offline</span>
+  </header>
+
+  <main id="lobby" class="screen">
+    <section class="card">
+      <h2>Create a game</h2>
+      <form id="create-form">
+        <label>Your name <input name="name" maxlength="24" required></label>
+        <label>Server secret <input name="server_secret" type="password" required></label>
+        <label>Game secret <input name="game_secret" required>
+          <small>Other players need this to join.</small></label>
+        <label>Players
+          <select name="players">
+            <option>2</option><option selected>3</option><option>4</option><option>5</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" name="tile_placement" checked>
+          Optional tile placement (Fountain inside, Tea House and Black Market apart)</label>
+        <label class="check"><input type="checkbox" name="shared_assistant">
+          Optional shared first assistant</label>
+        <button type="submit">Create and join</button>
+      </form>
+    </section>
+    <section class="card">
+      <h2>Join a game</h2>
+      <form id="join-form">
+        <label>Your name <input name="name" maxlength="24" required></label>
+        <label>Game id <input name="game" required autocapitalize="characters"></label>
+        <label>Game secret <input name="secret" required></label>
+        <button type="submit">Join</button>
+      </form>
+    </section>
+    <p id="lobby-error" class="error" role="alert"></p>
+  </main>
+
+  <main id="waiting" class="screen hidden">
+    <section class="card">
+      <h2>Waiting for players</h2>
+      <p>Game id <strong id="wait-id"></strong> — share the id and the game secret.
+        Bots can join with <code id="wait-bot"></code></p>
+      <ul id="wait-seats"></ul>
+    </section>
+  </main>
+
+  <main id="game" class="screen hidden">
+    <div id="board-wrap">
+      <div id="board"></div>
+      <div id="legend">
+        <span><i class="tok merchant"></i> merchant (number: assistants carried)</span>
+        <span><i class="tok assistant"></i> assistant</span>
+        <span><i class="tok cousin"></i> cousin</span>
+        <span><i class="tok enc">G</i> encounter</span>
+      </div>
+    </div>
+    <aside>
+      <section id="prompt" class="panel"></section>
+      <section id="players" class="panel"></section>
+      <section id="hand" class="panel"></section>
+      <section class="panel">
+        <h3>Log</h3>
+        <ol id="log"></ol>
+      </section>
+    </aside>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

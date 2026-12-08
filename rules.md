@@ -68,7 +68,7 @@ then it repeats, so the 5th visit earns the first set of rewards again.
 Take 2 Caravansery cards, then discard any one from the players hand. May draw them from the draw pile or discard pile, or a combination. Cards are discarded face-up. Also earn 1 coffee.
 
 ### Fountain (7)
-Starting position. If activated, return any number of assistants that are exclusive to the merchant to the merchant. This location does not require an assistant to activate. Note that if it is activated with a Tavern barrier or a cousing the assistants return to the merchant where it is, the merchant is NOT moved to the fountain.
+Starting position. If activated, return any number of assistants that are exclusive to the merchant to the merchant. This location does not require an assistant to activate, and other merchants at the Fountain do not have to be paid. Note that if it is activated with a Tavern barrier or a cousing the assistants return to the merchant where it is, the merchant is NOT moved to the fountain.
 
 ### Black market (8)
 Roll 2 d6:
