@@ -9,6 +9,8 @@
  *
  * WebSocket /ws, JSON text messages
  *   -> {"type":"join", "game", "secret", "name"}   take a free seat
+ *      (add "planner": true to get a planning context, "plan", with every
+ *      prompt; see engine/planner.h)
  *   -> {"type":"join", "game", "token"}            reconnect to your seat
  *   <- {"type":"joined", "game", "token"}
  *   <- {"type":"lobby", "game", "players", "seats":[{name, connected}]}
@@ -21,6 +23,7 @@
  * Every game runs the rules engine in its own thread.  The engine blocks in
  * io_choose() until the main thread hands it an answer through a queue. */
 #include "engine/game.h"
+#include "engine/planner.h"
 
 #include <json-glib/json-glib.h>
 #include <libsoup/soup.h>
@@ -35,6 +38,7 @@ typedef struct {
   char *name;
   char *token;
   SoupWebsocketConnection *conn;
+  gboolean planner; /* wants planning contexts with its prompts */
 } Seat;
 
 typedef struct {
@@ -67,6 +71,7 @@ typedef struct {
   int prompt_id;
   int answered_id;
   gboolean ended;
+  gboolean wants_plan[GAME_MAX_PLAYERS];
 } ServerGame;
 
 static GHashTable *games;
@@ -252,6 +257,23 @@ snapshot(ServerGame *sg, Game *game, gboolean with_prompt)
   for (int i = 0; i < sg->nplayers; i++)
     states[i] = game_state_json(game, i);
   char *prompt = with_prompt ? game_prompt_json(game) : NULL;
+  if (prompt) {
+    int seat = game_prompt_seat(game);
+    g_mutex_lock(&sg->lock);
+    gboolean plan = seat >= 0 && sg->wants_plan[seat];
+    g_mutex_unlock(&sg->lock);
+    char *ctx = plan ? game_planning_json(game) : NULL;
+    if (ctx) {
+      /* Add "plan": {...} to the prompt object. */
+      gsize len = strlen(prompt);
+      g_assert(len > 1 && prompt[len - 1] == '}');
+      prompt[len - 1] = '\0';
+      char *with = g_strconcat(prompt, ",\"plan\":", ctx, "}", NULL);
+      g_free(prompt);
+      g_free(ctx);
+      prompt = with;
+    }
+  }
 
   g_mutex_lock(&sg->lock);
   for (int i = 0; i < sg->nplayers; i++) {
@@ -294,7 +316,7 @@ io_finished(Game *game, gpointer data)
   snapshot(data, game, FALSE);
 }
 
-static const GameIO server_io = { io_choose, io_finished };
+static const GameIO server_io = { .choose = io_choose, .finished = io_finished };
 
 static gpointer
 game_thread(gpointer data)
@@ -317,6 +339,8 @@ start_game(ServerGame *sg)
   const char *names[GAME_MAX_PLAYERS];
   for (int i = 0; i < sg->nplayers; i++)
     names[i] = sg->seats[i].name;
+  for (int i = 0; i < sg->nplayers; i++)
+    sg->wants_plan[i] = sg->seats[i].planner;
   sg->replies = g_async_queue_new_full(g_free);
   sg->game = game_new(sg->nplayers, names, &sg->opts, g_random_int(),
                       &server_io, sg);
@@ -406,6 +430,11 @@ handle_join(SoupWebsocketConnection *conn, JsonObject *o)
   if (token) {
     for (int i = 0; i < sg->njoined; i++) {
       if (secret_equal(token, sg->seats[i].token)) {
+        sg->seats[i].planner =
+          json_object_get_boolean_member_with_default(o, "planner", FALSE);
+        g_mutex_lock(&sg->lock);
+        sg->wants_plan[i] = sg->seats[i].planner;
+        g_mutex_unlock(&sg->lock);
         attach(sg, i, conn);
         broadcast(sg);
         return;
@@ -438,6 +467,7 @@ handle_join(SoupWebsocketConnection *conn, JsonObject *o)
   Seat *s = &sg->seats[sg->njoined++];
   s->name = clean;
   s->token = g_uuid_string_random();
+  s->planner = json_object_get_boolean_member_with_default(o, "planner", FALSE);
   attach(sg, sg->njoined - 1, conn);
   g_message("game %s: %s joined (%d/%d)", sg->id, s->name, sg->njoined,
             sg->nplayers);

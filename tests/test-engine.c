@@ -2,7 +2,9 @@
  * after every decision. */
 #include "bot/strategy.h"
 #include "engine/game.h"
+#include "engine/planner.h"
 
+#include <glib/gstdio.h>
 #include <json-glib/json-glib.h>
 
 #define MAX_TURNS 3000
@@ -41,7 +43,7 @@ test_choose(Game *g, int seat, gpointer data)
   return bot_choose(c->rng, n, kinds, values);
 }
 
-static const GameIO test_io = { test_choose, NULL };
+static const GameIO test_io = { .choose = test_choose };
 
 static void
 check_json(char *s)
@@ -112,6 +114,113 @@ test_prompt_json(void)
   g_rand_free(c.rng);
 }
 
+/* Games between planning bots: the replay must always reach the real
+ * prompt, so the planner should never have to give up. */
+typedef struct {
+  Planner *pl[GAME_MAX_PLAYERS];
+  GRand *rng;
+  int decisions, fallbacks, json_checks;
+} PlanCtx;
+
+static int
+plan_choose(Game *g, int seat, gpointer data)
+{
+  PlanCtx *c = data;
+  int n = game_prompt_n(g);
+  if (game_turn_number(g) > MAX_TURNS)
+    g_error("planner game did not end within %d turns", MAX_TURNS);
+  GString *err = g_string_new(NULL);
+  if (!game_check_invariants(g, err))
+    g_error("invariant broken before prompt '%s':\n%s", game_prompt_text(g),
+            err->str);
+  g_string_free(err, TRUE);
+
+  Game *ctx = game_planning_context(g);
+  int choice = planner_decide(c->pl[seat], ctx, n);
+  game_free(ctx);
+
+  /* Every so often, check that the serialized context decides the same. */
+  if (c->decisions % 25 == 0) {
+    char *json = game_planning_json(g);
+    GError *e = NULL;
+    Game *back = game_planning_from_json(json, &e);
+    g_assert_no_error(e);
+    Weights w;
+    weights_default(&w);
+    PlannerConfig cfg = { 1, 6, 0 };
+    Planner *a = planner_new(&w, &cfg, 99), *b = planner_new(&w, &cfg, 99);
+    Game *ctx2 = game_planning_context(g);
+    g_assert_cmpint(planner_decide(a, ctx2, n), ==, planner_decide(b, back, n));
+    planner_free(a);
+    planner_free(b);
+    game_free(ctx2);
+    game_free(back);
+    g_free(json);
+    c->json_checks++;
+  }
+
+  c->decisions++;
+  if (choice < 0) {
+    c->fallbacks++;
+    g_test_message("planner gave up at '%s'", game_prompt_text(g));
+    return g_rand_int_range(c->rng, 0, n);
+  }
+  g_assert_cmpint(choice, <, n);
+  return choice;
+}
+
+static const GameIO plan_io = { .choose = plan_choose };
+
+static void
+test_planner_games(void)
+{
+  static const char *const names[] = { "A", "B", "C", "D", "E" };
+  int decisions = 0, fallbacks = 0, turns = 0, games = 0;
+  for (guint32 seed = 1; seed <= 12; seed++) {
+    int n = 2 + seed % 4;
+    PlanCtx c = { { 0 }, g_rand_new_with_seed(seed), 0, 0, 0 };
+    Weights w;
+    weights_default(&w);
+    for (int i = 0; i < n; i++) {
+      PlannerConfig cfg = { 1 + (i % 2), 6, 3000 };
+      c.pl[i] = planner_new(&w, &cfg, seed * 10 + i);
+    }
+    GameOptions o = { seed % 2, (seed / 2) % 2 };
+    Game *g = game_new(n, names, &o, seed, &plan_io, &c);
+    game_run(g);
+    g_assert_true(game_is_over(g));
+    turns += game_turn_number(g) / n;
+    games++;
+    decisions += c.decisions;
+    fallbacks += c.fallbacks;
+    game_free(g);
+    for (int i = 0; i < n; i++)
+      planner_free(c.pl[i]);
+    g_rand_free(c.rng);
+  }
+  g_test_message("planner games: %d, %d rounds on average, %d decisions, "
+                 "%d fallbacks", games, turns / games, decisions, fallbacks);
+  g_assert_cmpint(fallbacks, ==, 0);
+}
+
+static void
+test_weights_file(void)
+{
+  Weights a, b;
+  weights_default(&a);
+  for (int i = 0; i < weights_count(); i++)
+    a.v[i] += i * 0.25;
+  char *path = g_build_filename(g_get_tmp_dir(), "cp-weights-test.ini", NULL);
+  GError *e = NULL;
+  g_assert_true(weights_save(&a, path, &e));
+  g_assert_true(weights_load(&b, path, &e));
+  g_assert_no_error(e);
+  for (int i = 0; i < weights_count(); i++)
+    g_assert_cmpfloat_with_epsilon(a.v[i], b.v[i], 1e-3);
+  g_unlink(path);
+  g_free(path);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -119,5 +228,7 @@ main(int argc, char **argv)
   g_test_add_func("/engine/prompt-json", test_prompt_json);
   g_test_add_func("/engine/bot-games", test_bot_games);
   g_test_add_func("/engine/half-random-games", test_random_games);
+  g_test_add_func("/planner/weights-file", test_weights_file);
+  g_test_add_func("/planner/games", test_planner_games);
   return g_test_run();
 }

@@ -1,5 +1,6 @@
 /* constantinopel-bot: plays one or more seats of a game over the network. */
 #include "bot/strategy.h"
+#include "engine/planner.h"
 
 #include <json-glib/json-glib.h>
 #include <libsoup/soup.h>
@@ -11,6 +12,7 @@ typedef struct {
   GRand *rng;
   gboolean done;
   guint pending; /* timeout source for a delayed answer */
+  Planner *planner;
 } Bot;
 
 static char *opt_url = "http://localhost:8080";
@@ -22,6 +24,9 @@ static int opt_count = 1;
 static int opt_create = 0;
 static int opt_delay = 300;
 static gboolean opt_tiles = FALSE, opt_shared = FALSE;
+static int opt_depth = 2, opt_beam = 8, opt_budget = 20000;
+static char *opt_weights = NULL;
+static Weights weights;
 
 static GMainLoop *loop;
 static SoupSession *session;
@@ -89,7 +94,23 @@ answer_prompt(Bot *bot, JsonObject *prompt)
     kinds[i] = json_object_get_string_member_with_default(o, "kind", "");
     values[i] = json_object_get_int_member_with_default(o, "value", 0);
   }
-  int choice = bot_choose(bot->rng, n, kinds, values);
+  int choice = -1;
+  JsonNode *plan = json_object_get_member(prompt, "plan");
+  if (bot->planner && plan && JSON_NODE_HOLDS_OBJECT(plan)) {
+    char *text = json_to_string(plan, FALSE);
+    GError *err = NULL;
+    Game *ctx = game_planning_from_json(text, &err);
+    g_free(text);
+    if (ctx) {
+      choice = planner_decide(bot->planner, ctx, n);
+      game_free(ctx);
+    } else {
+      g_printerr("%s: %s\n", bot->name, err->message);
+      g_error_free(err);
+    }
+  }
+  if (choice < 0)
+    choice = bot_choose(bot->rng, n, kinds, values);
   JsonObject *chosen = json_array_get_object_element(opts, choice);
   g_print("%s: %s -> %s\n", bot->name,
           json_object_get_string_member_with_default(prompt, "text", ""),
@@ -202,6 +223,8 @@ connected(GObject *source, GAsyncResult *res, gpointer data)
   json_builder_add_string_value(b, opt_secret);
   json_builder_set_member_name(b, "name");
   json_builder_add_string_value(b, bot->name);
+  json_builder_set_member_name(b, "planner");
+  json_builder_add_boolean_value(b, bot->planner != NULL);
   json_builder_end_object(b);
   JsonNode *root = json_builder_get_root(b);
   char *s = json_to_string(root, FALSE);
@@ -220,6 +243,10 @@ start_bots(void)
     bot->name = opt_count == 1 ? g_strdup(opt_name)
                                : g_strdup_printf("%s %d", opt_name, i + 1);
     bot->rng = g_rand_new();
+    if (opt_depth > 0) {
+      PlannerConfig cfg = { opt_depth, opt_beam, opt_budget };
+      bot->planner = planner_new(&weights, &cfg, g_random_int());
+    }
     SoupMessage *msg = soup_message_new("GET", url);
     if (!msg) {
       g_printerr("Bad server URL: %s\n", opt_url);
@@ -325,6 +352,14 @@ main(int argc, char **argv)
       "With --create: optional tile placement rule", NULL },
     { "shared-assistant", 0, 0, G_OPTION_ARG_NONE, &opt_shared,
       "With --create: optional shared assistant rule", NULL },
+    { "depth", 0, 0, G_OPTION_ARG_INT, &opt_depth,
+      "Look-ahead in own turns; 0 = simple greedy bot (2)", "N" },
+    { "beam", 0, 0, G_OPTION_ARG_INT, &opt_beam,
+      "Lines kept per option while searching; 0 = all (8)", "N" },
+    { "budget", 0, 0, G_OPTION_ARG_INT, &opt_budget,
+      "Maximum simulations per decision; 0 = no limit (20000)", "N" },
+    { "weights", 'w', 0, G_OPTION_ARG_FILENAME, &opt_weights,
+      "Preference weights file (see constantinopel-lab evolve)", "FILE" },
     { NULL },
   };
   GOptionContext *ctx = g_option_context_new("- Constantinopel bot player");
@@ -348,6 +383,12 @@ main(int argc, char **argv)
   }
   if (opt_count < 1 || opt_count > 5) {
     g_printerr("--count must be 1-5.\n");
+    return 1;
+  }
+
+  weights_default(&weights);
+  if (opt_weights && !weights_load(&weights, opt_weights, &err)) {
+    g_printerr("%s\n", err->message);
     return 1;
   }
 

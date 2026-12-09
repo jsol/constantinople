@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/io/github/jsol/Constantinopel">
+    <file>style.css</file>
+    <file>locations/01.svg</file>
+    <file>locations/02.svg</file>
+    <file>locations/03.svg</file>
+    <file>locations/04.svg</file>
+    <file>locations/05.svg</file>
+    <file>locations/06.svg</file>
+    <file>locations/07.svg</file>
+    <file>locations/08.svg</file>
+    <file>locations/09.svg</file>
+    <file>locations/10.svg</file>
+    <file>locations/11.svg</file>
+    <file>locations/12.svg</file>
+    <file>locations/13.svg</file>
+    <file>locations/14.svg</file>
+    <file>locations/15.svg</file>
+    <file>locations/16.svg</file>
+    <file>locations/17.svg</file>
+    <file>locations/18.svg</file>
+    <file>locations/19.svg</file>
+    <file>locations/20.svg</file>
+  </gresource>
+</gresources>

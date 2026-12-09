@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="432" viewBox="0 0 480 216"><defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#f2e1c8"/><stop offset="1" stop-color="#dcb98b"/>
+</linearGradient></defs>
+<rect width="480" height="216" fill="url(#sky)"/>
+<circle cx="70" cy="48" r="70" fill="#ffffff" opacity=".12"/>
+<circle cx="410" cy="30" r="46" fill="#ffffff" opacity=".10"/>
+<rect y="176" width="480" height="40" fill="#a08259"/>
+<rect y="176" width="480" height="4" fill="#000" opacity=".08"/><rect x="90" y="46" width="300" height="130" fill="#e3cfa9"/><path d="M190 176 v-70 a50 50 0 0 1 100 0 v70z" fill="#5b3a22"/><rect x="90" y="40" width="300" height="10" fill="#c9a66b"/><rect x="150" y="112" width="44" height="62" rx="5" fill="#fdf8ec" stroke="#8a5a30" stroke-width="3" transform="rotate(-14 172 143)"/><rect x="218" y="104" width="44" height="62" rx="5" fill="#fdf8ec" stroke="#8a5a30" stroke-width="3" transform="rotate(0 240 135)"/><rect x="286" y="112" width="44" height="62" rx="5" fill="#fdf8ec" stroke="#8a5a30" stroke-width="3" transform="rotate(14 308 143)"/></svg>

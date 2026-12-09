@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="432" viewBox="0 0 480 216"><defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#f5d9df"/><stop offset="1" stop-color="#e6a9b5"/>
+</linearGradient></defs>
+<rect width="480" height="216" fill="url(#sky)"/>
+<circle cx="70" cy="48" r="70" fill="#ffffff" opacity=".12"/>
+<circle cx="410" cy="30" r="46" fill="#ffffff" opacity=".10"/>
+<rect y="176" width="480" height="40" fill="#9a7080"/>
+<rect y="176" width="480" height="4" fill="#000" opacity=".08"/><rect x="150" y="150" width="180" height="26" rx="6" fill="#6b3b2a"/><rect x="140" y="140" width="200" height="14" rx="4" fill="#8a5a36"/><path d="M188 66.4 L214.0 30 L266.0 30 L292 66.4 L240 134z" fill="#d6304a"/><path d="M188 66.4 L292 66.4 L240 134z" fill="#9c1c33"/><path d="M214.0 30 L240 66.4 L266.0 30z" fill="#fff" opacity=".35"/><path d="M160 40 l4 10 l10 4 l-10 4 l-4 10 l-4 -10 l-10 -4 l10 -4z" fill="#fff" opacity=".8"/><path d="M318 60 l3 7 l7 3 l-7 3 l-3 7 l-3 -7 l-7 -3 l7 -3z" fill="#fff" opacity=".8"/></svg>

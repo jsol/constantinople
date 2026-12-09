@@ -28,6 +28,8 @@ typedef struct {
   int (*choose)(Game *game, int seat, gpointer data);
   /* Called once when the game is over (optional). */
   void (*finished)(Game *game, gpointer data);
+  /* Planning simulations only: called after each simulated turn. */
+  void (*turn_done)(Game *game, int seat, gpointer data);
 } GameIO;
 
 Game *game_new(int nplayers, const char *const *names,

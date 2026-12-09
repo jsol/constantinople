@@ -182,7 +182,8 @@ Gain 1 coffee.
 Choose ONE of these 3 options:
   - Pay two coffee to place a barrier between two Locations. No other player may pass
     through that barrier (the one who placed it is allowed to). Perform the action(s) of one
-    of the locations that the barrier seperates)
+    of the locations that the barrier seperates). There is only one barrier: placing it
+    moves it from wherever it was, and it then belongs to the player who placed it.
   - Take ONE of the Tavern Tiles. A player may only have one of each of the tiles.
     There are four tiles of each sort available.
     The first of each costs 1 coffee, the second 2, the third 3 and fourth 4.

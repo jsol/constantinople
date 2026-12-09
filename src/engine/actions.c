@@ -222,12 +222,16 @@ static void
 black_market(Game *g, int pi)
 {
   Player *p = &g->p[pi];
-  int s = roll_dice(g, pi, TRUE, "Black Market", NULL);
-  int blue = s >= 11 ? 3 : s >= 9 ? 2 : s >= 7 ? 1 : 0;
-  if (blue)
-    gain_good(g, pi, BLUE, blue);
-  else
-    glog(g, "%s gets no blue goods.", p->name);
+  if (fogged(g)) {
+    g->ev_black_market++; /* the roll is valued by the bot's weights */
+  } else {
+    int s = roll_dice(g, pi, TRUE, "Black Market", NULL);
+    int blue = s >= 11 ? 3 : s >= 9 ? 2 : s >= 7 ? 1 : 0;
+    if (blue)
+      gain_good(g, pi, BLUE, blue);
+    else
+      glog(g, "%s gets no blue goods.", p->name);
+  }
   ask_begin(g, pi, "Black Market: take a red, green or yellow good");
   for (int k = 0; k < BLUE; k++)
     if (p->goods[k] < cap(p))
@@ -240,6 +244,10 @@ void
 tea_house(Game *g, int pi, gboolean red_ok, int mult)
 {
   static const int ways[13] = { 0, 0, 1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1 };
+  if (fogged(g)) {
+    g->ev_tea += mult; /* valued by the bot's weights */
+    return;
+  }
   ask_begin(g, pi, "Tea House: announce a number (3-12)%s",
             mult > 1 ? ", income doubled" : "");
   for (int n = 3; n <= 12; n++) {
@@ -268,7 +276,11 @@ static void
 market(Game *g, int pi, int m)
 {
   Player *p = &g->p[pi];
-  int seq = g->morder[m][g->mpos[m]];
+  int seq = g->mactive[m];
+  if (seq < 0) {
+    glog(g, "%s does not know what the market buys.", p->name);
+    return;
+  }
   const int *want = market_table[m][seq];
   char desc[96];
   goods_desc(desc, sizeof desc, want);
@@ -314,6 +326,12 @@ market(Game *g, int pi, int m)
   glog(g, "%s sells %s.", p->name, desc);
   gain_coins(g, pi, market_pay[m][n]);
 
+  if (g->sim) {
+    /* Replaying: the sequence that came up; later on: unknown. */
+    int r = g->fog ? -1 : replay_random(g);
+    g->mactive[m] = r >= 0 && r < 5 ? r : -1;
+    return;
+  }
   if (++g->mpos[m] == 5) {
     g->mpos[m] = 0;
     for (int k = 5; k > 1; k--) {
@@ -323,6 +341,8 @@ market(Game *g, int pi, int m)
       g->morder[m][j] = t;
     }
   }
+  g->mactive[m] = g->morder[m][g->mpos[m]];
+  record_random(g, g->mactive[m]);
 }
 
 static void
@@ -532,30 +552,6 @@ guild_hall(Game *g, int pi)
   gain_coffee(g, pi, 1);
 }
 
-static gboolean
-edge_free(Game *g, int ca, int cb)
-{
-  for (int i = 0; i < g->nbar; i++)
-    if ((g->bar[i].ca == ca && g->bar[i].cb == cb) ||
-        (g->bar[i].ca == cb && g->bar[i].cb == ca))
-      return FALSE;
-  return TRUE;
-}
-
-static gboolean
-any_free_edge(Game *g)
-{
-  if (g->nbar >= MAX_BARRIERS)
-    return FALSE;
-  for (int c = 0; c < NLOC; c++) {
-    if (c % COLS < COLS - 1 && edge_free(g, c, c + 1))
-      return TRUE;
-    if (c + COLS < NLOC && edge_free(g, c, c + COLS))
-      return TRUE;
-  }
-  return FALSE;
-}
-
 static void
 pay_coffee(Game *g, int pi, int base, int *discount)
 {
@@ -570,32 +566,39 @@ static void
 tavern_barrier(Game *g, int pi)
 {
   Player *p = &g->p[pi];
+  /* There is a single barrier: placing it moves it, and it then belongs to
+   * whoever placed it last. */
   ask_begin(g, pi, "Tavern: where does the barrier go?");
   for (int c = 0; c < NLOC; c++) {
     int right = c + 1, down = c + COLS;
     int nb[2] = { (c % COLS) < COLS - 1 ? right : -1, down < NLOC ? down : -1 };
     for (int i = 0; i < 2; i++) {
-      if (nb[i] < 0 || !edge_free(g, c, nb[i]))
+      if (nb[i] < 0)
         continue;
       int la = g->board[c], lb = g->board[nb[i]];
       if (la == L_TAVERN && lb == L_TAVERN)
         continue;
-      Opt *o = ask_add(g, O_BARRIER, c, nb[i], "Between the %s and the %s",
-                       loc_names[la], loc_names[lb]);
+      gboolean here = g->nbar > 0 &&
+                      ((g->bar[0].ca == c && g->bar[0].cb == nb[i]) ||
+                       (g->bar[0].ca == nb[i] && g->bar[0].cb == c));
+      Opt *o = ask_add(g, O_BARRIER, c, nb[i], "Between the %s and the %s%s",
+                       loc_names[la], loc_names[lb],
+                       here ? " (where it is now)" : "");
       o->loc = la;
       o->loc2 = lb;
       o->value = 1;
     }
   }
-  if (g->nopts == 0 || g->nbar >= MAX_BARRIERS)
+  if (g->nopts == 0)
     return;
   Opt o = ask(g);
-  Barrier *b = &g->bar[g->nbar++];
+  Barrier *b = &g->bar[0];
+  g->nbar = 1;
   b->ca = o.a;
   b->cb = o.b;
   b->owner = pi;
   int la = g->board[o.a], lb = g->board[o.b];
-  glog(g, "%s places a barrier between the %s and the %s.", p->name,
+  glog(g, "%s places the barrier between the %s and the %s.", p->name,
        loc_names[la], loc_names[lb]);
 
   ask_begin(g, pi, "Tavern: carry out the action of which location?");
@@ -617,9 +620,9 @@ tavern_action(Game *g, int pi, int *discount)
   int d = *discount;
 
   ask_begin(g, pi, "Tavern: choose one");
-  if (p->coffee >= MAX(0, 2 - d) && any_free_edge(g))
+  if (p->coffee >= MAX(0, 2 - d))
     ask_add(g, O_TAVERN, 0, 0,
-            "Pay %d coffee: place a barrier and act at one of its sides",
+            "Pay %d coffee: move the barrier and act at one of its sides",
             MAX(0, 2 - d))
       ->value = 3;
   for (int t = 0; t < 2; t++) {

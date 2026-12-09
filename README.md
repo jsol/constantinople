@@ -2,7 +2,7 @@
 
 A server for the board game described in [rules.md](rules.md), written in C
 with GLib, libsoup 3 and json-glib (see [tech.md](tech.md)). Players connect
-from a browser or as bots.
+from a browser, from the GTK desktop client, or as bots.
 
 ## Build
 
@@ -12,7 +12,9 @@ ninja -C build
 meson test -C build      # plays 600 complete bot games, checking invariants
 ```
 
-Needs glib ≥ 2.74, libsoup-3.0 and json-glib-1.0.
+Needs glib ≥ 2.74, libsoup-3.0 and json-glib-1.0. The desktop client also
+needs GTK ≥ 4.14 and libadwaita ≥ 1.6; it is built when they are found
+(`-Dgtk=enabled` makes them required, `-Dgtk=disabled` skips the client).
 
 ## Run
 
@@ -40,8 +42,38 @@ Bots:
 ./build/constantinopel-bot -c 3 -n 3 -S SERVER_SECRET -s anything -d 0
 ```
 
-The bot is greedy with some noise. It buys rubies when it can, but it moves
-almost at random, so bot-only games are long.
+Desktop client (GTK 4 / libadwaita):
+
+```sh
+./build/constantinopel-gtk                       # connect page: join or create
+./build/constantinopel-gtk -u http://host:8080 -g GAMEID -s GAMESECRET -n Name
+./build/constantinopel-gtk -g GAMEID             # rejoin a game you have a seat in
+./build/constantinopel-gtk --assets ~/my-tiles   # your own tile images, this session
+```
+
+In the lobby the game id and secret have copy buttons (the id is also under
+the main menu during the game), and **Add Bot** fills an open seat with a
+`constantinopel-bot` started on your machine (Easy = greedy, Medium = depth
+1, Hard = depth 2). It looks for the bot next to the client binary, then on
+`PATH`. Bots leave by themselves when the game ends.
+
+Click a highlighted tile to choose the option for that location; if a
+location has several options, the sidebar lists just those. The client keeps
+your server address, name, seat tokens, game secrets and art settings in
+`~/.config/constantinopel/client.ini` (readable only by you), and notifies you when it is your move
+while the window is in the background.
+
+The tile art is built in: original illustrations made by
+`art/generate.py` (`art/locations/NN.svg`). To use your own images, choose a
+folder under Preferences → Board Art, or pass `--assets DIR`. Name the files
+after the location number: `7.png`, `07.jpg`, `07-fountain.svg`, … (png,
+jpg, webp or svg). Locations without a file keep the built-in art. Only use
+images you have the rights to.
+
+By default the bot plans ahead (see [Planning bots](#planning-bots)):
+`--depth N` sets how many of its own turns it looks ahead, `--beam B` how
+widely it searches, and `--weights FILE` its preference table. `--depth 0`
+gives the old greedy bot, which moves almost at random.
 
 ## Layout
 
@@ -49,8 +81,12 @@ almost at random, so bot-only games are long.
 | --- | --- |
 | `src/engine/` | The rules: `game.c` (setup, turns, movement, assistants, encounters, dice), `actions.c` (the 20 locations), `cards.c` (Caravansery and Guild cards), `state.c` (JSON snapshots) |
 | `src/server/main.c` | HTTP API, WebSocket protocol, one thread per game |
-| `src/bot/` | Bot strategy (shared with the tests) and the bot client |
+| `src/engine/sim.c`, `planner.c` | Planning contexts, preference weights and the look-ahead search |
+| `src/bot/` | Greedy fallback strategy and the bot client |
+| `src/lab/main.c` | `constantinopel-lab`: bot matches and weight evolution |
 | `web/` | Browser client, embedded in the server binary as a GResource |
+| `src/gtk/` | `constantinopel-gtk`: `net.c` (HTTP and WebSocket), `board.c` (the board widget), `art.c` (built-in or custom tile art), `main.c` (pages, sidebar, preferences) |
+| `art/` | Built-in tile illustrations and the script that generates them |
 | `tests/test-engine.c` | Plays many complete games in-process |
 
 ### How the engine asks for decisions
@@ -61,6 +97,59 @@ thread and blocks until the answer arrives. Validation is therefore
 trivial: any index in range is a legal move. Bots and the GUI need no rules
 knowledge. Larger choices are split into small steps, for example the Exchange
 card is "give one item / done", repeated.
+
+## Planning bots
+
+The planner looks ahead over the bot's **own** coming turns (the depth; 1
+means the rest of the current turn). Opponents are frozen while it plans. It
+scores the position at the end of every line with a **preference table**:
+one weight per ruby, coin, coffee, good, wheelbarrow extension, tile,
+assistant with the merchant, cousin at home, and each Caravansery and Guild
+card type. It then makes the decision that starts the best line.
+
+- **Randomness is not simulated.** Past the decision being made, a Tea House
+  visit, a Black Market roll, the Guild card's blue roll and the dice card
+  are counted as events with their own weights. Drawn cards are unknown cards
+  (`caravan_unknown`, `guild_unknown`), and moved encounters leave the board.
+  The weights can then settle on what those outcomes are worth on average.
+  Dice prompts that happen for real (announcing a Tea House number, using
+  the red tile or die card) are decided from the expected value instead.
+- **No cheating.** The planner sees the game as the bot would: opponents'
+  hands, the draw piles and the face-down Guild discards are unknown cards.
+- **How it simulates.** The engine is blocking, so a position cannot be
+  copied in the middle of a turn. Instead the engine keeps the game as it was
+  when the current turn began, plus the choices and random results of the
+  turn so far: a *planning context*. Every simulation replays that context
+  and then follows one line of choices.
+- **Search.** The search is a beam search. After every decision step it
+  keeps the `beam` best lines per option of the decision being made, so each
+  option is followed to the horizon. Lines reaching the same position are
+  merged. `budget` caps the number of simulations per decision. Within a
+  turn the bot follows its plan until something unexpected happens (a new
+  random result, or a prompt the plan did not foresee), and then replans.
+- **Network bots.** They ask the server for planning contexts by joining with
+  `"planner": true`. Their prompts then carry a `"plan"` object.
+
+### Experiments
+
+```sh
+# who wins: greedy vs. look-ahead 1-3 (seats rotate; runs on all cores)
+./build/constantinopel-lab match -g 200 -p 4 greedy \
+    plan:depth=1,beam=8 plan:depth=2,beam=8 plan:depth=3,beam=32
+
+# evolve the preference table, then pit it against the defaults
+./build/constantinopel-lab evolve -P 32 -G 50 -r 12 -d 2 -b 4 -o best.weights
+./build/constantinopel-lab match -g 400 plan:depth=2,beam=4,name=default \
+    plan:depth=2,beam=4,weights=best.weights,name=evolved
+```
+
+`match` reports the win rate against the fair share, rubies, milliseconds and
+simulations per decision. In `evolve`, each generation every individual plays
+`-r` games against others from the population. Fitness is the win share, with
+rubies as a tie-breaker. The best quarter survives, and the rest are mutated
+crossovers of the better half. The best weights are saved after every
+generation. Weights files are plain key files (`[weights]`, `ruby=40`, …);
+missing keys keep their defaults.
 
 ## Protocol
 
@@ -73,7 +162,7 @@ WebSocket `/ws` (JSON text messages):
 
 | Direction | Message |
 | --- | --- |
-| → | `{"type":"join","game":ID,"secret":S,"name":N}`: take a seat |
+| → | `{"type":"join","game":ID,"secret":S,"name":N}`: take a seat (`"planner":true` adds a planning context to every prompt) |
 | → | `{"type":"join","game":ID,"token":T}`: reconnect to your seat |
 | ← | `{"type":"joined","game":ID,"token":T}` |
 | ← | `{"type":"lobby","game":ID,"players":n,"seats":[{name,connected}]}` |
@@ -125,14 +214,15 @@ in the engine.
 
 **Movement and barriers**
 
-- **Normal moves:** 1-2 orthogonal steps, never through another player's
-  barrier.
+- **Normal moves:** 1-2 orthogonal steps, never through the barrier unless
+  you placed it last.
 - **Movement cards:** the 3-4 step card follows simple paths that also respect
-  barriers. The corner card ignores barriers. The movement tile allows any
-  distance in a straight line, stopping at barriers.
-- **Being blocked in:** a merchant boxed in by barriers may stay where it is.
-- **Barriers:** they are permanent, and each edge can hold only one. The
-  Tavern's own action cannot be chosen through its barrier.
+  the barrier. The corner card ignores it. The movement tile allows any
+  distance in a straight line, stopping at the barrier.
+- **The barrier:** there is only one. Placing it moves it, and only the
+  player who placed it last may pass through it. It may be put back on the
+  edge where it already is, which makes it the placer's. The Tavern's own
+  action cannot be chosen through the barrier.
 
 **Locations and cards**
 

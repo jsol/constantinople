@@ -32,7 +32,7 @@ const char *const good_names[NGOODS + 1] = {
   "red", "green", "yellow", "blue", "coffee",
 };
 
-const char *const caravan_names[NCARAVAN] = {
+const char *const caravan_names[NCARAVAN + 1] = {
   [C_GOOD] = "Take 1 good",
   [C_COINS5] = "Take 5 coins",
   [C_REDO_PALACE] = "Sultan's Palace again",
@@ -52,6 +52,7 @@ const char *const caravan_names[NCARAVAN] = {
   [C_CORNER] = "Move to a corner",
   [C_REDO_WAINWRIGHT] = "Wainwright again",
   [C_REDO_COFFEE_HOUSE] = "Coffee House again",
+  [C_UNKNOWN] = "Unknown card",
 };
 
 static const int caravan_counts[NCARAVAN] = {
@@ -63,7 +64,7 @@ static const int caravan_counts[NCARAVAN] = {
   [C_REDO_WAINWRIGHT] = 2, [C_REDO_COFFEE_HOUSE] = 2,
 };
 
-const char *const guild_names[NGUILD] = {
+const char *const guild_names[NGUILD + 1] = {
   [G_WHEELBARROW] = "Free wheelbarrow extension",
   [G_MAX_RED] = "Max red + 3 goods",
   [G_MAX_YELLOW] = "Max yellow + 3 goods",
@@ -84,6 +85,7 @@ const char *const guild_names[NGUILD] = {
   [G_COFFEE_GUILD] = "1 coffee + 2 Guild cards",
   [G_TAVERN] = "1-2 Tavern actions, 1 coffee off",
   [G_COFFEE_HOUSE] = "Coffee House ruby at half price",
+  [G_UNKNOWN] = "Unknown card",
 };
 
 const char *const enc_names[NENC] = {
@@ -131,6 +133,8 @@ const char *const opt_kinds[NOPTKIND] = {
 void
 glog(Game *g, const char *fmt, ...)
 {
+  if (!g->log)
+    return;
   va_list ap;
   va_start(ap, fmt);
   char *s = g_strdup_vprintf(fmt, ap);
@@ -181,6 +185,8 @@ ask(Game *g)
       g_warning("choose() returned %d for %d options", i, g->nopts);
       i = 0;
     }
+    if (!g->sim && g->turn_choices)
+      g_array_append_val(g->turn_choices, i);
   }
   return g->o[i];
 }
@@ -188,10 +194,39 @@ ask(Game *g)
 /* ------------------------------------------------------------------ */
 /* Small helpers                                                        */
 
+void
+record_random(Game *g, int v)
+{
+  if (!g->sim && g->turn_random)
+    g_array_append_val(g->turn_random, v);
+}
+
+int
+replay_random(Game *g)
+{
+  if (g->rand_script && g->rand_pos < g->rand_script->len)
+    return g_array_index(g->rand_script, int, g->rand_pos++);
+  return -1;
+}
+
+gboolean
+fogged(Game *g)
+{
+  return g->sim && g->fog;
+}
+
+/* Every die roll goes through here, so that a planning simulation can replay
+ * the rolls already seen this turn. */
 int
 die(Game *g)
 {
-  return g_rand_int_range(g->rng, 1, 7);
+  if (g->sim) {
+    int v = g->fog ? -1 : replay_random(g);
+    return v >= 1 && v <= 6 ? v : 4;
+  }
+  int v = g_rand_int_range(g->rng, 1, 7);
+  record_random(g, v);
+  return v;
 }
 
 int
@@ -279,9 +314,9 @@ void
 gain_goods_choice(Game *g, int pi, int n, const char *why)
 {
   for (int i = 0; i < n; i++) {
-    char *q = g_strdup_printf("%s (%d of %d)", why, i + 1, n);
+    char q[160];
+    g_snprintf(q, sizeof q, "%s (%d of %d)", why, i + 1, n);
     int k = choose_good(g, pi, q, FALSE, TRUE);
-    g_free(q);
     if (k < 0)
       return;
     gain_good(g, pi, k, 1);
@@ -313,6 +348,8 @@ remove_card(GArray *hand, int type)
 static void
 shuffle(Game *g, GArray *a)
 {
+  if (g->sim)
+    return; /* the order of a simulated deck is unknown anyway */
   for (guint i = a->len; i > 1; i--) {
     guint j = g_rand_int_range(g->rng, 0, i);
     int t = g_array_index(a, int, i - 1);
@@ -321,26 +358,38 @@ shuffle(Game *g, GArray *a)
   }
 }
 
+/* Draws the top card.  In a simulation the card drawn is the one recorded in
+ * the real game while replaying, and unknown after the decision point. */
 static int
-pop_card(Game *g, GArray *deck, GArray *disc)
+pop_card(Game *g, GArray *deck, GArray *disc, int unknown)
 {
   if (deck->len == 0 && disc->len > 0) {
     g_array_append_vals(deck, disc->data, disc->len);
     g_array_set_size(disc, 0);
-    shuffle(g, deck);
+    if (g->sim) {
+      for (guint i = 0; i < deck->len; i++)
+        g_array_index(deck, int, i) = unknown;
+    } else {
+      shuffle(g, deck);
+    }
     glog(g, "The discard pile is shuffled into a new draw pile.");
   }
   if (deck->len == 0)
     return -1;
   int c = g_array_index(deck, int, deck->len - 1);
   g_array_set_size(deck, deck->len - 1);
+  if (g->sim) {
+    int r = g->fog ? -1 : replay_random(g);
+    return r >= 0 && r <= unknown ? r : unknown;
+  }
+  record_random(g, c);
   return c;
 }
 
 gboolean
 draw_caravan(Game *g, int pi)
 {
-  int c = pop_card(g, g->cdeck, g->cdisc);
+  int c = pop_card(g, g->cdeck, g->cdisc, C_UNKNOWN);
   if (c < 0) {
     glog(g, "There are no Caravansery cards left to draw.");
     return FALSE;
@@ -353,7 +402,7 @@ draw_caravan(Game *g, int pi)
 gboolean
 draw_guild(Game *g, int pi)
 {
-  int c = pop_card(g, g->gdeck, g->gdisc);
+  int c = pop_card(g, g->gdeck, g->gdisc, G_UNKNOWN);
   if (c < 0) {
     glog(g, "There are no Guild cards left to draw.");
     return FALSE;
@@ -925,6 +974,10 @@ encounter(Game *g, int pi, int e)
     pay_encounter(g, pi, FALSE);
     break;
   }
+  if (fogged(g)) {
+    g->enc[e] = 0; /* where it goes is unknown: off the board */
+    return;
+  }
   g->enc[e] = roll_plain(g);
   glog(g, "The %s moves to the %s.", enc_names[e], loc_names[g->enc[e]]);
 }
@@ -986,6 +1039,12 @@ static void
 play_turn(Game *g, int pi)
 {
   Player *p = &g->p[pi];
+  if (!g->sim) {
+    game_free(g->turn_start);
+    g->turn_start = game_clone(g);
+    g_array_set_size(g->turn_choices, 0);
+    g_array_set_size(g->turn_random, 0);
+  }
   g->yellow_used = FALSE;
   g->did_action = 0;
   glog(g, "-- %s's turn --", p->name);
@@ -1069,6 +1128,10 @@ game_new(int nplayers, const char *const *names, const GameOptions *options,
   g->io = io;
   g->io_data = io_data;
   g->log = g_ptr_array_new_with_free_func(g_free);
+  g->o = g_new0(Opt, MAX_OPTS);
+  g->turn_choices = g_array_new(FALSE, FALSE, sizeof(int));
+  g->turn_random = g_array_new(FALSE, FALSE, sizeof(int));
+  g->solo_seat = g->planner_seat = -1;
   g->cdeck = g_array_new(FALSE, FALSE, sizeof(int));
   g->cdisc = g_array_new(FALSE, FALSE, sizeof(int));
   g->gdeck = g_array_new(FALSE, FALSE, sizeof(int));
@@ -1100,7 +1163,7 @@ game_new(int nplayers, const char *const *names, const GameOptions *options,
       a->loc = 0;
       a->exclusive = TRUE;
     }
-    int c = pop_card(g, g->cdeck, g->cdisc);
+    int c = pop_card(g, g->cdeck, g->cdisc, C_UNKNOWN);
     g_array_append_val(p->caravan, c);
   }
 
@@ -1116,6 +1179,7 @@ game_new(int nplayers, const char *const *names, const GameOptions *options,
       g->morder[m][k - 1] = g->morder[m][j];
       g->morder[m][j] = t;
     }
+    g->mactive[m] = g->morder[m][0];
   }
 
   g->palace_step = nplayers >= 4 ? 0 : 1;
@@ -1132,15 +1196,22 @@ game_free(Game *g)
   if (!g)
     return;
   for (int i = 0; i < g->n; i++) {
-    g_array_unref(g->p[i].caravan);
-    g_array_unref(g->p[i].guild);
+    g_clear_pointer(&g->p[i].caravan, g_array_unref);
+    g_clear_pointer(&g->p[i].guild, g_array_unref);
   }
-  g_array_unref(g->cdeck);
-  g_array_unref(g->cdisc);
-  g_array_unref(g->gdeck);
-  g_array_unref(g->gdisc);
-  g_ptr_array_unref(g->log);
-  g_rand_free(g->rng);
+  g_clear_pointer(&g->cdeck, g_array_unref);
+  g_clear_pointer(&g->cdisc, g_array_unref);
+  g_clear_pointer(&g->gdeck, g_array_unref);
+  g_clear_pointer(&g->gdisc, g_array_unref);
+  g_clear_pointer(&g->log, g_ptr_array_unref);
+  g_clear_pointer(&g->turn_choices, g_array_unref);
+  g_clear_pointer(&g->turn_random, g_array_unref);
+  g_clear_pointer(&g->rand_script, g_array_unref);
+  g_clear_pointer(&g->choice_script, g_array_unref);
+  game_free(g->turn_start);
+  if (g->rng)
+    g_rand_free(g->rng);
+  g_free(g->o);
   g_free(g);
 }
 
@@ -1169,9 +1240,55 @@ finish(Game *g)
     g->io->finished(g, g->io_data);
 }
 
+static GArray *
+copy_array(GArray *a)
+{
+  if (!a)
+    return NULL;
+  GArray *c = g_array_sized_new(FALSE, FALSE, sizeof(int), a->len);
+  g_array_append_vals(c, a->data, a->len);
+  return c;
+}
+
+/* A deep copy of the game state.  The copy has no log and no turn record. */
+Game *
+game_clone(Game *g)
+{
+  Game *c = g_new(Game, 1);
+  *c = *g;
+  for (int i = 0; i < g->n; i++) {
+    c->p[i].caravan = copy_array(g->p[i].caravan);
+    c->p[i].guild = copy_array(g->p[i].guild);
+  }
+  c->cdeck = copy_array(g->cdeck);
+  c->cdisc = copy_array(g->cdisc);
+  c->gdeck = copy_array(g->gdeck);
+  c->gdisc = copy_array(g->gdisc);
+  c->rng = g->rng ? g_rand_copy(g->rng) : NULL;
+  c->o = g_new(Opt, MAX_OPTS);
+  memcpy(c->o, g->o, sizeof(Opt) * g->nopts);
+  c->log = NULL;
+  c->turn_start = NULL;
+  c->turn_choices = NULL;
+  c->turn_random = NULL;
+  c->rand_script = copy_array(g->rand_script);
+  c->choice_script = copy_array(g->choice_script);
+  return c;
+}
+
 void
 game_run(Game *g)
 {
+  if (g->sim) {
+    /* A planning simulation plays only one seat, turn after turn, until the
+     * io's turn_done callback leaves (it never returns normally). */
+    for (;;) {
+      play_turn(g, g->solo_seat);
+      g->turn_no++;
+      if (g->io->turn_done)
+        g->io->turn_done(g, g->solo_seat, g->io_data);
+    }
+  }
   while (!g->ended) {
     int pi = g->current;
     play_turn(g, pi);
@@ -1275,7 +1392,7 @@ game_check_invariants(Game *g, GString *err)
   ok &= card_count_ok(g->cdeck, g->cdisc, g->p, g->n, TRUE, total, err);
   ok &= card_count_ok(g->gdeck, g->gdisc, g->p, g->n, FALSE, NGUILD, err);
   for (int e = 0; e < NENC; e++)
-    if (g->enc[e] < 2 || g->enc[e] > 12) {
+    if ((g->enc[e] < 2 || g->enc[e] > 12) && !(g->sim && g->enc[e] == 0)) {
       g_string_append_printf(err, "encounter %d at %d\n", e, g->enc[e]);
       ok = FALSE;
     }

@@ -1,0 +1,15 @@
+.player-dot { min-width: 12px; min-height: 12px; border-radius: 6px; }
+.player-dot.p0 { background: #e07b24; }
+.player-dot.p1 { background: #9a5cd0; }
+.player-dot.p2 { background: #1fb39a; }
+.player-dot.p3 { background: #e0508f; }
+.player-dot.p4 { background: #7d93b8; }
+.tag { font-size: smaller; padding: 0 6px; border-radius: 6px;
+       background: alpha(var(--accent-bg-color), 0.25); }
+.rubies { font-weight: bold; color: #c4243a; }
+row.current-player { box-shadow: inset 4px 0 var(--accent-bg-color); }
+row.ruby-option { font-weight: bold; }
+row.ruby-option image { color: #c4243a; }
+row.dim-option { opacity: 0.75; }
+.log { padding: 8px; }
+.log-turn { font-weight: bold; margin-top: 6px; }

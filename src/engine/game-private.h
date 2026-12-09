@@ -8,7 +8,7 @@
 #define NLOC 20
 #define MAX_OPTS 256
 #define MAX_ASSISTANTS 32
-#define MAX_BARRIERS 64
+#define MAX_BARRIERS 1 /* there is a single barrier, which moves */
 #define LOG_KEEP 150
 #define RESOURCE_MAX 250
 #define RUBIES_TO_END 6
@@ -67,6 +67,8 @@ enum {
   C_REDO_COFFEE_HOUSE,
   NCARAVAN
 };
+/* A card whose face the viewer cannot know (planning simulations only). */
+#define C_UNKNOWN NCARAVAN
 
 enum {
   G_WHEELBARROW,
@@ -91,6 +93,7 @@ enum {
   G_COFFEE_HOUSE,
   NGUILD
 };
+#define G_UNKNOWN NGUILD
 
 enum { E_GOVERNOR, E_SMUGGLER, E_COFFEE_TRADER, NENC };
 
@@ -194,6 +197,7 @@ struct Game {
   int post_visits;
   int morder[2][5]; /* shuffled sequence order, per market */
   int mpos[2];      /* index into morder of the active sequence */
+  int mactive[2];   /* active sequence per market, -1 when unknown */
   int palace_step;
   int gem_price;
   int coffee_price;
@@ -210,22 +214,39 @@ struct Game {
   int prompt_seat;
   int prompt_id;
   char prompt_text[256];
-  Opt o[MAX_OPTS];
+  Opt *o; /* MAX_OPTS entries */
   int nopts;
 
   /* Per turn. */
   gboolean yellow_used;
   guint did_action; /* bit per location whose action was done this turn */
 
-  GPtrArray *log;
+  GPtrArray *log; /* NULL in simulations */
   int log_seq;
+
+  /* Record of the turn in progress, for planning bots: the game as it was
+   * when the turn began, the choices made since (prompts with more than one
+   * option) and every random outcome since. */
+  Game *turn_start;
+  GArray *turn_choices;
+  GArray *turn_random;
+
+  /* Simulation (planning) state; see sim.c. */
+  gboolean sim;         /* this is a planning copy */
+  int solo_seat;        /* simulations only play this seat's turns */
+  int planner_seat;     /* in a planning context: whose view it is */
+  gboolean fog;         /* past the decision point: randomness is unknown */
+  GArray *rand_script;  /* random outcomes to replay (simulations) */
+  guint rand_pos;
+  GArray *choice_script; /* choices to replay up to the decision point */
+  int ev_tea, ev_black_market, ev_blue_roll, ev_dice_resources;
 };
 
 /* game.c */
 extern const char *const loc_names[NLOC + 1];
 extern const char *const good_names[NGOODS + 1];
-extern const char *const caravan_names[NCARAVAN];
-extern const char *const guild_names[NGUILD];
+extern const char *const caravan_names[NCARAVAN + 1];
+extern const char *const guild_names[NGUILD + 1];
 extern const char *const enc_names[NENC];
 extern const char *const opt_kinds[NOPTKIND];
 
@@ -235,6 +256,15 @@ Opt *ask_add(Game *g, OptId id, int a, int b, const char *fmt, ...) G_GNUC_PRINT
 Opt ask(Game *g);
 
 int die(Game *g);
+int random_below(Game *g, int n);
+void record_random(Game *g, int v);
+int replay_random(Game *g);
+gboolean fogged(Game *g);
+Game *game_clone(Game *g);
+
+/* sim.c */
+guint64 game_sim_hash(Game *g);
+guint64 game_prompt_signature(Game *g);
 int roll_plain(Game *g);
 int roll_dice(Game *g, int pi, gboolean red_ok, const char *what, int out[2]);
 void discard_caravan(Game *g, int pi, int type);

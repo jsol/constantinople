@@ -19,6 +19,8 @@ engine = static_library('cpengine',
   'src/engine/actions.c',
   'src/engine/cards.c',
   'src/engine/state.c',
+  'src/engine/sim.c',
+  'src/engine/planner.c',
   'src/bot/strategy.c',
   include_directories: inc,
   dependencies: [glib, json])
@@ -40,6 +42,29 @@ executable('constantinopel-bot',
   include_directories: inc,
   link_with: engine,
   dependencies: [glib, gio, soup, json],
+  install: true)
+
+gtk = dependency('gtk4', version: '>= 4.14', required: get_option('gtk'))
+adw = dependency('libadwaita-1', version: '>= 1.6', required: get_option('gtk'))
+if gtk.found() and adw.found()
+  gtk_res = gnome.compile_resources('gtk-resources',
+    'src/gtk/constantinopel-gtk.gresource.xml',
+    source_dir: ['src/gtk', 'art'],
+    c_name: 'cp_gtk')
+  executable('constantinopel-gtk',
+    'src/gtk/main.c', 'src/gtk/board.c', 'src/gtk/art.c', 'src/gtk/net.c', gtk_res,
+    include_directories: inc,
+    dependencies: [glib, gio, soup, json, gtk, adw],
+    install: true)
+endif
+
+libm = meson.get_compiler('c').find_library('m', required: false)
+
+executable('constantinopel-lab',
+  'src/lab/main.c',
+  include_directories: inc,
+  link_with: engine,
+  dependencies: [glib, json, libm],
   install: true)
 
 test_engine = executable('test-engine',

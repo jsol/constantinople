@@ -23,7 +23,7 @@ static const char *const loc_texts[NLOC + 1] = {
   "Pay coins for a ruby.",
   "Up to 3 times: pay 2 coins, a good or a card for 2 coffee.",
   "Draw 2 Guild cards, discard 1, gain 1 coffee.",
-  "Barrier, a tile, or a ruby for coffee and goods.",
+  "Move the barrier, take a tile, or a ruby for coffee and goods.",
   "Pay coffee for a ruby.",
 };
 
@@ -79,7 +79,9 @@ loc_status(Game *g, int loc)
   case L_SMALL_MARKET:
   case L_LARGE_MARKET: {
     int m = loc == L_LARGE_MARKET, c[NGOODS];
-    int seq = g->morder[m][g->mpos[m]];
+    int seq = g->mactive[m];
+    if (seq < 0)
+      return g_strdup("Buys: unknown");
     for (int k = 0; k < NGOODS; k++)
       c[k] = market_seq_count(m, seq, k);
     goods_desc(desc, sizeof desc, c);

@@ -52,6 +52,10 @@ static void
 dice_resources(Game *g, int pi)
 {
   int d[2];
+  if (fogged(g)) {
+    g->ev_dice_resources++;
+    return;
+  }
   roll_dice(g, pi, FALSE, "resource roll", d);
   for (int i = 0; i < 2; i++) {
     switch (d[i]) {
@@ -104,10 +108,10 @@ exchange(Game *g, int pi)
     n++;
   }
   for (int i = 0; i < n; i++) {
-    char *q = g_strdup_printf("Exchange: take a good or coffee (%d of %d)",
-                              i + 1, n);
+    char q[96];
+    g_snprintf(q, sizeof q, "Exchange: take a good or coffee (%d of %d)",
+               i + 1, n);
     int k = choose_good(g, pi, q, TRUE, TRUE);
-    g_free(q);
     if (k < 0)
       break;
     gain_good(g, pi, k, 1);
@@ -200,6 +204,8 @@ guild_playable(Game *g, int pi, int type)
     return p->coins >= 15;
   case G_COFFEE_HOUSE:
     return p->coffee >= (g->coffee_price + 1) / 2;
+  case G_UNKNOWN:
+    return FALSE;
   default:
     return TRUE;
   }
@@ -266,6 +272,10 @@ play_guild(Game *g, int pi, int type)
       ask_add(g, O_GOOD, k, 0, "2 %s", good_names[k])->value =
         p->goods[k] < cap(p) ? 2 : 0;
     gain_good(g, pi, ask(g).a, 2);
+    if (fogged(g)) {
+      g->ev_blue_roll++;
+      break;
+    }
     int s = roll_dice(g, pi, FALSE, "blue goods", NULL);
     int blue = s >= 7 ? 3 : s >= 4 ? 1 : 0;
     if (blue)
@@ -300,9 +310,9 @@ play_guild(Game *g, int pi, int type)
   }
   case G_PALACE:
     for (int i = 0; i < 6; i++) {
-      char *q = g_strdup_printf("Pay which good (%d of 6)?", i + 1);
+      char q[64];
+      g_snprintf(q, sizeof q, "Pay which good (%d of 6)?", i + 1);
       int k = choose_good(g, pi, q, FALSE, FALSE);
-      g_free(q);
       p->goods[k]--;
       glog(g, "%s pays 1 %s.", p->name, good_names[k]);
     }

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="432" viewBox="0 0 480 216"><defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#f6d5cc"/><stop offset="1" stop-color="#e8aa9b"/>
+</linearGradient></defs>
+<rect width="480" height="216" fill="url(#sky)"/>
+<circle cx="70" cy="48" r="70" fill="#ffffff" opacity=".12"/>
+<circle cx="410" cy="30" r="46" fill="#ffffff" opacity=".10"/>
+<rect y="176" width="480" height="40" fill="#9b6b5a"/>
+<rect y="176" width="480" height="4" fill="#000" opacity=".08"/><rect x="80" y="56" width="320" height="120" fill="#e9d8bf"/><rect x="200" y="96" width="80" height="80" fill="#6b3b2a"/><rect x="70" y="150" width="120" height="26" rx="13" fill="#c0392b"/><ellipse cx="82" cy="163" rx="8" ry="12" fill="#7a1f1a"/><rect x="150" y="150" width="120" height="26" rx="13" fill="#d6513f"/><ellipse cx="162" cy="163" rx="8" ry="12" fill="#7a1f1a"/><rect x="110" y="124" width="120" height="26" rx="13" fill="#b5312a"/><ellipse cx="122" cy="137" rx="8" ry="12" fill="#7a1f1a"/><rect x="260" y="150" width="120" height="26" rx="13" fill="#c0392b"/><ellipse cx="272" cy="163" rx="8" ry="12" fill="#7a1f1a"/><rect x="300" y="124" width="120" height="26" rx="13" fill="#d6513f"/><ellipse cx="312" cy="137" rx="8" ry="12" fill="#7a1f1a"/></svg>
