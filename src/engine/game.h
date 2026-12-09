@@ -60,6 +60,28 @@ gboolean game_is_over(Game *game);
 guint game_winners(Game *game);
 int game_rubies(Game *game, int seat);
 
+/* What happened in one turn, for statistics.  Recorded for real games only
+ * (not for planning simulations). */
+#define GAME_TURN_MAX_RUBIES 4
+typedef struct {
+  int seat;
+  int round;      /* 0-based */
+  int loc;        /* where the merchant moved; 0 when it did not move */
+  int guild;      /* Guild card played this turn (game_guild_name), or -1 */
+  guint actions;  /* bit (1 << loc) for every location action carried out */
+  int nrubies;    /* rubies gained this turn ... */
+  int ruby_loc[GAME_TURN_MAX_RUBIES]; /* ... and the location each came from */
+  int coins, rubies; /* the player's totals after the turn */
+} GameTurn;
+
+/* Every turn played so far, in order. */
+const GameTurn *game_history(Game *game, int *n);
+/* The board cell (0-19, row by row on the 5x4 board) of a location 1-20. */
+int game_location_cell(Game *game, int loc);
+int game_coins(Game *game, int seat);
+const char *game_location_name(int loc);
+const char *game_guild_name(int card);
+
 /* Consistency checks for tests.  Returns FALSE and appends to err. */
 gboolean game_check_invariants(Game *game, GString *err);
 

@@ -6,12 +6,22 @@
  *     "plan:depth=2,beam=16,budget=5000,weights=FILE,name=NAME".
  *
  *   constantinopel-lab evolve [options]
- *     Evolves preference weights for the planning bot. */
+ *     Evolves preference weights for the planning bot.
+ *
+ *   constantinopel-lab stats [options] ROUTES...
+ *     Statistics over the routes match/evolve saved with --routes.
+ *
+ *   constantinopel-lab weights FILE...
+ *     Compares weight files with the default weights. */
 #include "bot/strategy.h"
+#include "lab/stats.h"
 #include "engine/game.h"
 #include "engine/planner.h"
 
+#include <json-glib/json-glib.h>
 #include <math.h>
+#include <stdio.h>
+#include <errno.h>
 #include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,6 +44,114 @@ typedef struct {
   guint64 sims;
   int unfinished;
 } Stats;
+
+/* ------------------------------------------------------------------ */
+/* Routes: one JSON line per game (see stats.c for the format)          */
+
+static FILE *routes;
+static GMutex routes_lock;
+
+static gboolean
+routes_open(const char *path)
+{
+  if (!path)
+    return TRUE;
+  routes = fopen(path, "a");
+  if (!routes)
+    g_printerr("Cannot open %s: %s\n", path, g_strerror(errno));
+  return routes != NULL;
+}
+
+static void
+routes_close(void)
+{
+  if (routes)
+    fclose(routes);
+  routes = NULL;
+}
+
+static void
+add_int(JsonBuilder *b, const char *name, gint64 v)
+{
+  json_builder_set_member_name(b, name);
+  json_builder_add_int_value(b, v);
+}
+
+static void
+add_locs(JsonBuilder *b, const char *name, const int *locs, int n)
+{
+  json_builder_set_member_name(b, name);
+  json_builder_begin_array(b);
+  for (int i = 0; i < n; i++)
+    json_builder_add_int_value(b, locs[i]);
+  json_builder_end_array(b);
+}
+
+static void
+write_route(Game *g, const char *const *names, guint32 seed, gboolean finished)
+{
+  int n = game_nplayers(g), nturns;
+  const GameTurn *turns = game_history(g, &nturns);
+  JsonBuilder *b = json_builder_new();
+  json_builder_begin_object(b);
+  add_int(b, "seed", seed);
+  json_builder_set_member_name(b, "finished");
+  json_builder_add_boolean_value(b, finished);
+  add_int(b, "rounds", nturns ? turns[nturns - 1].round + 1 : 0);
+  int board[20];
+  for (int loc = 1; loc <= 20; loc++)
+    board[game_location_cell(g, loc)] = loc;
+  add_locs(b, "board", board, 20);
+  json_builder_set_member_name(b, "players");
+  json_builder_begin_array(b);
+  guint winners = finished ? game_winners(g) : 0;
+  for (int i = 0; i < n; i++) {
+    json_builder_begin_object(b);
+    json_builder_set_member_name(b, "bot");
+    json_builder_add_string_value(b, names[i]);
+    json_builder_set_member_name(b, "won");
+    json_builder_add_boolean_value(b, (winners >> i) & 1);
+    add_int(b, "rubies", game_rubies(g, i));
+    add_int(b, "coins", game_coins(g, i));
+    json_builder_end_object(b);
+  }
+  json_builder_end_array(b);
+  /* turns: [seat, round, loc, guild card or -1, [actions], [ruby sources],
+   *         coins, rubies] -- compact, there are many of them. */
+  json_builder_set_member_name(b, "turns");
+  json_builder_begin_array(b);
+  for (int i = 0; i < nturns; i++) {
+    const GameTurn *t = &turns[i];
+    json_builder_begin_array(b);
+    json_builder_add_int_value(b, t->seat);
+    json_builder_add_int_value(b, t->round);
+    json_builder_add_int_value(b, t->loc);
+    json_builder_add_int_value(b, t->guild);
+    json_builder_begin_array(b);
+    for (int loc = 1; loc <= 20; loc++)
+      if (t->actions & (1u << loc))
+        json_builder_add_int_value(b, loc);
+    json_builder_end_array(b);
+    json_builder_begin_array(b);
+    for (int k = 0; k < t->nrubies; k++)
+      json_builder_add_int_value(b, t->ruby_loc[k]);
+    json_builder_end_array(b);
+    json_builder_add_int_value(b, t->coins);
+    json_builder_add_int_value(b, t->rubies);
+    json_builder_end_array(b);
+  }
+  json_builder_end_array(b);
+  json_builder_end_object(b);
+  JsonNode *root = json_builder_get_root(b);
+  char *line = json_to_string(root, FALSE);
+  json_node_unref(root);
+  g_object_unref(b);
+  g_mutex_lock(&routes_lock);
+  fputs(line, routes);
+  fputc('\n', routes);
+  g_mutex_unlock(&routes_lock);
+  g_free(line);
+}
 
 /* ------------------------------------------------------------------ */
 /* Playing one game                                                     */
@@ -101,6 +219,12 @@ play(Table *t, guint32 seed)
   if (setjmp(t->abort) == 0) {
     game_run(g);
     finished = TRUE;
+  }
+  if (routes) {
+    const char *bots[GAME_MAX_PLAYERS];
+    for (int i = 0; i < t->n; i++)
+      bots[i] = t->spec[i]->name;
+    write_route(g, bots, seed, finished);
   }
   guint winners = finished ? game_winners(g) : 0;
   int nwin = __builtin_popcount(winners);
@@ -240,6 +364,7 @@ static int opt_games = 100;
 static int opt_players = 4;
 static int opt_threads = 0;
 static int opt_seed = 1;
+static char *opt_routes = NULL;
 
 static int
 cmd_match(int argc, char **argv)
@@ -249,6 +374,8 @@ cmd_match(int argc, char **argv)
     { "players", 'p', 0, G_OPTION_ARG_INT, &opt_players, "Players per game (4)", "N" },
     { "threads", 't', 0, G_OPTION_ARG_INT, &opt_threads, "Threads (all cores)", "N" },
     { "seed", 's', 0, G_OPTION_ARG_INT, &opt_seed, "First game seed (1)", "N" },
+    { "routes", 0, 0, G_OPTION_ARG_FILENAME, &opt_routes,
+      "Append every game's turns to this file (for stats)", "FILE" },
     { NULL },
   };
   GOptionContext *ctx = g_option_context_new("SPEC... - play bots against each other");
@@ -286,8 +413,11 @@ cmd_match(int argc, char **argv)
     }
     g_ptr_array_add(jobs, job);
   }
+  if (!routes_open(opt_routes))
+    return 1;
   gint64 t0 = g_get_monotonic_time();
   run_jobs(jobs, totals, opt_threads > 0 ? opt_threads : (int) g_get_num_processors(), TRUE);
+  routes_close();
   double secs = (g_get_monotonic_time() - t0) / 1e6;
   g_ptr_array_unref(jobs);
 
@@ -325,6 +455,76 @@ static int opt_budget = 5000;
 static double opt_sigma = 0.25;
 static char *opt_out = "evolved.weights";
 static char *opt_init = NULL;
+static int opt_check = 0;
+static char **opt_fix = NULL;
+static char *opt_baseline = NULL;
+
+/* --fix key=value: weights that mutation and crossover leave alone. */
+static gboolean fixed[WEIGHTS_MAX];
+static double fixed_value[WEIGHTS_MAX];
+
+static gboolean
+parse_fixes(GError **error)
+{
+  for (char **f = opt_fix; f && *f; f++) {
+    char *eq = strchr(*f, '=');
+    int i = 0;
+    if (eq) {
+      *eq = '\0';
+      while (i < weights_count() && strcmp(weights_name(i), *f) != 0)
+        i++;
+    }
+    if (!eq || i == weights_count()) {
+      g_set_error(error, G_OPTION_ERROR, G_OPTION_ERROR_BAD_VALUE,
+                  "--fix wants a weight name and a value, like extension=25");
+      return FALSE;
+    }
+    fixed[i] = TRUE;
+    fixed_value[i] = g_ascii_strtod(eq + 1, NULL);
+  }
+  return TRUE;
+}
+
+static void
+apply_fixes(Weights *w)
+{
+  /* Scores are only compared, so scaling all weights changes nothing; keep
+   * them in coins (coin = 1) so that a fixed weight cannot be scaled away. */
+  int coin = 0;
+  while (coin < weights_count() && strcmp(weights_name(coin), "coin") != 0)
+    coin++;
+  if (coin < weights_count() && w->v[coin] > 1e-6) {
+    double k = w->v[coin];
+    for (int i = 0; i < weights_count(); i++)
+      w->v[i] /= k;
+  }
+  for (int i = 0; i < weights_count(); i++)
+    if (fixed[i])
+      w->v[i] = fixed_value[i];
+}
+
+/* Plays the candidate in one seat against the baseline in all others, seats
+ * rotating.  Returns the candidate's win rate. */
+static double
+check_against(const Spec *candidate, const Spec *baseline, int games, int players,
+              guint32 seed, int threads)
+{
+  Stats totals[2] = { 0 };
+  GPtrArray *jobs = g_ptr_array_new();
+  for (int gi = 0; gi < games; gi++) {
+    Job *job = g_new0(Job, 1);
+    job->seed = seed + gi;
+    job->table.n = players;
+    for (int s = 0; s < players; s++) {
+      job->ids[s] = s == gi % players ? 0 : 1;
+      job->table.spec[s] = job->ids[s] ? baseline : candidate;
+    }
+    g_ptr_array_add(jobs, job);
+  }
+  run_jobs(jobs, totals, threads, FALSE);
+  g_ptr_array_unref(jobs);
+  return totals[0].games ? totals[0].wins / totals[0].games : 0;
+}
 
 static double
 gauss(GRand *r)
@@ -374,6 +574,15 @@ cmd_evolve(int argc, char **argv)
       "Best weights are written here (evolved.weights)", "FILE" },
     { "threads", 't', 0, G_OPTION_ARG_INT, &opt_threads, "Threads (all cores)", "N" },
     { "seed", 's', 0, G_OPTION_ARG_INT, &opt_seed, "Random seed (1)", "N" },
+    { "check", 'c', 0, G_OPTION_ARG_INT, &opt_check,
+      "After each generation, play the best against the starting weights "
+      "this many games; --out then keeps the best checked weights", "N" },
+    { "baseline", 0, 0, G_OPTION_ARG_FILENAME, &opt_baseline,
+      "Weights the --check games are played against (the starting weights)", "FILE" },
+    { "fix", 'f', 0, G_OPTION_ARG_STRING_ARRAY, &opt_fix,
+      "Keep this weight at this value, like extension=25 (repeatable)", "KEY=VALUE" },
+    { "routes", 0, 0, G_OPTION_ARG_FILENAME, &opt_routes,
+      "Append every game's turns to this file (for stats)", "FILE" },
     { NULL },
   };
   GOptionContext *ctx = g_option_context_new("- evolve planner weights");
@@ -404,18 +613,36 @@ cmd_evolve(int argc, char **argv)
   } else {
     weights_default(&start);
   }
+  if (!parse_fixes(&err)) {
+    g_printerr("%s\n", err->message);
+    return 1;
+  }
+  Weights base_w = start;
+  if (opt_baseline && !weights_load(&base_w, opt_baseline, &err)) {
+    g_printerr("%s\n", err->message);
+    return 1;
+  }
+  apply_fixes(&start);
   Individual *pop = g_new0(Individual, opt_pop);
   for (int i = 0; i < opt_pop; i++) {
     pop[i].w = start;
     if (i > 0)
       mutate(r, &pop[i].w, opt_sigma * 2);
+    apply_fixes(&pop[i].w);
   }
   int threads = opt_threads > 0 ? opt_threads : (int) g_get_num_processors();
   int elite = MAX(2, opt_pop / 4);
   guint32 game_seed = opt_seed * 100003;
+  if (!routes_open(opt_routes))
+    return 1;
+  Spec baseline = { .name = "baseline", .plan = TRUE, .w = base_w,
+                    .cfg = { opt_depth, opt_beam, opt_budget } };
+  double best_check = -1;
 
   for (int gen = 0; gen < opt_gens; gen++) {
     for (int i = 0; i < opt_pop; i++) {
+      g_free(pop[i].spec.name);
+      pop[i].spec.name = g_strdup_printf("g%d.%d", gen + 1, i);
       pop[i].spec.plan = TRUE;
       pop[i].spec.w = pop[i].w;
       pop[i].spec.cfg = (PlannerConfig){ opt_depth, opt_beam, opt_budget };
@@ -460,9 +687,23 @@ cmd_evolve(int argc, char **argv)
     }
     g_free(totals);
     qsort(pop, opt_pop, sizeof *pop, (int (*)(const void *, const void *)) by_fitness);
-    g_print("generation %3d  best %.3f  mean %.3f  (%.1f s)\n", gen + 1,
+    g_print("generation %3d  best %.3f  mean %.3f  (%.1f s)", gen + 1,
             pop[0].fitness, mean / opt_pop, secs);
-    if (!weights_save(&pop[0].w, opt_out, &err)) {
+    gboolean save = TRUE;
+    if (opt_check > 0) {
+      /* The population only competes with itself; this is the absolute
+       * yardstick.  Fresh seeds every time, so no overfitting to them. */
+      pop[0].spec.w = pop[0].w;
+      double rate = check_against(&pop[0].spec, &baseline, opt_check, opt_players,
+                                  0x5eed0000u + gen * opt_check, threads);
+      save = rate > best_check;
+      g_print("  vs baseline %.1f%% (fair %.1f%%)%s", 100 * rate, 100.0 / opt_players,
+              save ? "  saved" : "");
+      if (save)
+        best_check = rate;
+    }
+    g_print("\n");
+    if (save && !weights_save(&pop[0].w, opt_out, &err)) {
       g_printerr("%s\n", err->message);
       return 1;
     }
@@ -475,12 +716,57 @@ cmd_evolve(int argc, char **argv)
       for (int k = 0; k < weights_count(); k++)
         pop[i].w.v[k] = g_rand_boolean(r) ? a->v[k] : b->v[k];
       mutate(r, &pop[i].w, opt_sigma);
+      apply_fixes(&pop[i].w);
     }
     g_free(prev);
   }
   g_print("Best weights written to %s\n", opt_out);
+  routes_close();
   g_rand_free(r);
+  for (int i = 0; i < opt_pop; i++)
+    g_free(pop[i].spec.name);
   g_free(pop);
+  return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* weights                                                              */
+
+static int
+cmd_weights(int argc, char **argv)
+{
+  if (argc < 2) {
+    g_printerr("Usage: constantinopel-lab weights FILE...\n"
+               "Shows each weight next to its default; * marks a change of more\n"
+               "than 25%% in the first file.\n");
+    return 1;
+  }
+  int nf = argc - 1;
+  Weights def, *w = g_new(Weights, nf);
+  weights_default(&def);
+  for (int f = 0; f < nf; f++) {
+    GError *err = NULL;
+    if (!weights_load(&w[f], argv[f + 1], &err)) {
+      g_printerr("%s\n", err->message);
+      return 1;
+    }
+  }
+  g_print("%-28s %9s", "weight", "default");
+  for (int f = 0; f < nf; f++) {
+    char *base = g_path_get_basename(argv[f + 1]);
+    g_print(" %12.12s", base);
+    g_free(base);
+  }
+  g_print("\n");
+  for (int i = 0; i < weights_count(); i++) {
+    double d = def.v[i], v = w[0].v[i];
+    gboolean changed = fabs(v - d) > 0.25 * MAX(fabs(d), 0.1);
+    g_print("%-28s %9.3f", weights_name(i), d);
+    for (int f = 0; f < nf; f++)
+      g_print(" %12.3f", w[f].v[i]);
+    g_print("%s\n", changed ? "  *" : "");
+  }
+  g_free(w);
   return 0;
 }
 
@@ -491,6 +777,10 @@ main(int argc, char **argv)
     return cmd_match(argc - 1, argv + 1);
   if (argc >= 2 && strcmp(argv[1], "evolve") == 0)
     return cmd_evolve(argc - 1, argv + 1);
-  g_printerr("Usage: %s match|evolve [--help] ...\n", argv[0]);
+  if (argc >= 2 && strcmp(argv[1], "stats") == 0)
+    return cmd_stats(argc - 1, argv + 1);
+  if (argc >= 2 && strcmp(argv[1], "weights") == 0)
+    return cmd_weights(argc - 1, argv + 1);
+  g_printerr("Usage: %s match|evolve|stats|weights [--help] ...\n", argv[0]);
   return 1;
 }

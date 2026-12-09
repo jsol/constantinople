@@ -151,6 +151,46 @@ crossovers of the better half. The best weights are saved after every
 generation. Weights files are plain key files (`[weights]`, `ruby=40`, …);
 missing keys keep their defaults.
 
+Because the population only plays itself, its fitness is relative. `evolve
+--check N` adds an absolute yardstick: after each generation the best plays
+N games in one seat against the starting weights in all the others (fresh
+seeds each time). `-o` then keeps the weights that did best in that check.
+`constantinopel-lab weights FILE...` lists every weight next to its default.
+`--baseline FILE` plays the check games against other weights. `--fix
+extension=25` (repeatable) holds a weight constant, to ask what the best
+strategy looks like when a bot is committed to something. Scores are only
+compared, so scaling every weight together changes nothing. `evolve`
+therefore keeps the weights in coins (coin = 1); otherwise a fixed weight
+could be scaled away.
+
+#### Routes and statistics
+
+`match` and `evolve` take `--routes FILE`, which appends one JSON line per
+game: the board, the players, and every turn as `[seat, round, location,
+guild card, [actions], [ruby sources], coins, rubies]`. The engine records
+these turns for real games only (`game_history()`), not in planning
+simulations.
+
+```sh
+./build/constantinopel-lab match -g 400 --routes runs/d1.jsonl plan:depth=1,beam=8
+./build/constantinopel-lab stats runs/d1.jsonl              # the report
+./build/constantinopel-lab stats --show 5 runs/d1.jsonl     # plus 5 winning routes
+./build/constantinopel-lab stats --bot evolved --skip 2000 runs/*.jsonl
+```
+
+`stats` compares the winners with the other players:
+- game length, and the win rate by seat;
+- where the rubies come from: the win rate of players who used each source,
+  or for whom it was the main source;
+- the pace (the mean round of each ruby);
+- visits per location and how often the action was carried out;
+- Guild cards played;
+- first moves;
+- the most common winning ruby mixes.
+
+`--bot` restricts it to players whose bot name contains the text, and `--skip`
+drops the first games, for example the early generations of an evolution.
+
 ## Protocol
 
 HTTP:

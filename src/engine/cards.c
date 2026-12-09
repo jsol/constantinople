@@ -316,7 +316,7 @@ play_guild(Game *g, int pi, int type)
       p->goods[k]--;
       glog(g, "%s pays 1 %s.", p->name, good_names[k]);
     }
-    gain_ruby(g, pi, "from the Sultan's Palace");
+    gain_ruby(g, pi, L_PALACE, "from the Sultan's Palace");
     g->palace_step = MIN(5, g->palace_step + 1);
     break;
   case G_SMALL_MOSQUE:
@@ -328,7 +328,7 @@ play_guild(Game *g, int pi, int type)
   case G_GEMSTONE:
     p->coins -= 15;
     glog(g, "%s pays 15 coins.", p->name);
-    gain_ruby(g, pi, "from the Gemstone Dealer");
+    gain_ruby(g, pi, L_GEMSTONE, "from the Gemstone Dealer");
     g->gem_price = MIN(23, g->gem_price + 1);
     gain_coffee(g, pi, p->rubies);
     break;
@@ -354,7 +354,7 @@ play_guild(Game *g, int pi, int type)
     int cost = (g->coffee_price + 1) / 2;
     p->coffee -= cost;
     glog(g, "%s pays %d coffee.", p->name, cost);
-    gain_ruby(g, pi, "from the Coffee House");
+    gain_ruby(g, pi, L_COFFEE_HOUSE, "from the Coffee House");
     g->coffee_price = MIN(10, g->coffee_price + 1);
     break;
   }

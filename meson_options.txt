@@ -1,0 +1,2 @@
+option('gtk', type: 'feature', value: 'auto',
+  description: 'Build the GTK4 / libadwaita client')

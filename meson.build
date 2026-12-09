@@ -61,7 +61,7 @@ endif
 libm = meson.get_compiler('c').find_library('m', required: false)
 
 executable('constantinopel-lab',
-  'src/lab/main.c',
+  'src/lab/main.c', 'src/lab/stats.c',
   include_directories: inc,
   link_with: engine,
   dependencies: [glib, json, libm],

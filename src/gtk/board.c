@@ -1,6 +1,7 @@
 #include "gtk/board.h"
 
 #include <adwaita.h>
+#include <string.h>
 
 #define COLS 5
 #define ROWS 4
@@ -43,17 +44,25 @@ rgba(GdkRGBA *c, const char *spec)
 /* ------------------------------------------------------------------ */
 /* State helpers                                                        */
 
+/* The array member, or NULL when it is missing or not an array. */
+static JsonArray *
+opt_array(JsonObject *o, const char *name)
+{
+  JsonNode *n = o ? json_object_get_member(o, name) : NULL;
+  return n && JSON_NODE_HOLDS_ARRAY(n) ? json_node_get_array(n) : NULL;
+}
+
 static int
 board_loc(CpBoard *b, int cell)
 {
-  JsonArray *a = json_object_get_array_member(b->state, "board");
+  JsonArray *a = opt_array(b->state, "board");
   return a && cell < (int) json_array_get_length(a) ? json_array_get_int_element(a, cell) : 0;
 }
 
 static JsonObject *
 location_info(CpBoard *b, int loc)
 {
-  JsonArray *a = json_object_get_array_member(b->state, "locations");
+  JsonArray *a = opt_array(b->state, "locations");
   if (!a || loc < 0 || loc >= (int) json_array_get_length(a))
     return NULL;
   return json_array_get_object_element(a, loc);
@@ -68,7 +77,7 @@ member_str(JsonObject *o, const char *name)
 static JsonArray *
 array(CpBoard *b, const char *name)
 {
-  return json_object_get_array_member(b->state, name);
+  return opt_array(b->state, name);
 }
 
 /* ------------------------------------------------------------------ */
@@ -327,6 +336,182 @@ draw_tokens(CpBoard *b, GtkSnapshot *s, int loc, const graphene_rect_t *art)
 }
 
 /* ------------------------------------------------------------------ */
+/* Cost icons: what a location buys or asks for                         */
+
+static const struct {
+  const char *k, *fill, *ink;
+} kinds[] = {
+  { "red", "#c4402f", "#ffffff" },    { "green", "#2f9b55", "#ffffff" },
+  { "yellow", "#e5b919", "#3a2a00" }, { "blue", "#2f78c4", "#ffffff" },
+  { "coffee", "#5a3720", "#f5e6d0" }, { "coins", "#e8b33a", "#4a3000" },
+  { "unknown", "#9a9389", "#ffffff" }, { "any", "#ffffff", "#2b2418" },
+};
+
+static void
+kind_colors(const char *k, GdkRGBA *fill, GdkRGBA *ink)
+{
+  gsize i = 0;
+  while (i < G_N_ELEMENTS(kinds) - 1 && strcmp(kinds[i].k, k) != 0)
+    i++;
+  rgba(fill, kinds[i].fill);
+  rgba(ink, kinds[i].ink);
+}
+
+static void
+fill_ellipse(GtkSnapshot *s, const graphene_rect_t *r, const GdkRGBA *c)
+{
+  GskRoundedRect rr;
+  graphene_size_t corner = GRAPHENE_SIZE_INIT(r->size.width / 2, r->size.height / 2);
+  gsk_rounded_rect_init(&rr, r, &corner, &corner, &corner, &corner);
+  gtk_snapshot_push_rounded_clip(s, &rr);
+  gtk_snapshot_append_color(s, c, r);
+  gtk_snapshot_pop(s);
+}
+
+/* One resource icon of size d at (x, y); n > 0 is written inside. */
+static void
+draw_icon(CpBoard *b, GtkSnapshot *s, const char *k, int n, gboolean gone,
+          double x, double y, double d)
+{
+  GdkRGBA fill, ink, edge;
+  kind_colors(k, &fill, &ink);
+  rgba(&edge, "rgba(0,0,0,0.35)");
+  if (gone)
+    gtk_snapshot_push_opacity(s, 0.35);
+  graphene_rect_t r = GRAPHENE_RECT_INIT(x, y, d, d);
+  if (strcmp(k, "coffee") == 0) {
+    /* A bean: a wide ellipse with a groove. */
+    graphene_rect_t bean = GRAPHENE_RECT_INIT(x - d * 0.1, y + d * 0.06, d * 1.2, d * 0.88);
+    fill_ellipse(s, &bean, &edge);
+    graphene_rect_t in;
+    graphene_rect_inset_r(&bean, 1.5, 1.5, &in);
+    fill_ellipse(s, &in, &fill);
+  } else if (strcmp(k, "any") == 0) {
+    /* Any good: a circle in the four good colours. */
+    GskRoundedRect rr;
+    gsk_rounded_rect_init_from_rect(&rr, &r, d / 2);
+    gtk_snapshot_push_rounded_clip(s, &rr);
+    for (int q = 0; q < 4; q++) {
+      GdkRGBA c, unused;
+      kind_colors(kinds[q].k, &c, &unused);
+      graphene_rect_t qr = GRAPHENE_RECT_INIT(x + (q % 2) * d / 2, y + (q / 2) * d / 2,
+                                              d / 2, d / 2);
+      gtk_snapshot_append_color(s, &c, &qr);
+    }
+    gtk_snapshot_pop(s);
+    graphene_rect_t mid;
+    graphene_rect_inset_r(&r, d * 0.2, d * 0.2, &mid);
+    fill_round(s, &mid, mid.size.width / 2, &fill);
+    border_round(s, &r, d / 2, 1, &edge);
+  } else {
+    fill_round(s, &r, d / 2, &fill);
+    border_round(s, &r, d / 2, 1, &edge);
+    if (strcmp(k, "coins") == 0) {
+      GdkRGBA ring;
+      rgba(&ring, "#a8761a");
+      graphene_rect_t in;
+      graphene_rect_inset_r(&r, d * 0.1, d * 0.1, &in);
+      border_round(s, &in, in.size.width / 2, MAX(1, d * 0.05), &ring);
+    }
+  }
+  const char *label = strcmp(k, "unknown") == 0 ? "?" : NULL;
+  char num[8];
+  if (!label && n > 0) {
+    g_snprintf(num, sizeof num, "%d", n);
+    label = num;
+  }
+  if (label) {
+    double size = d * (strlen(label) > 1 ? 0.5 : 0.6);
+    text(b, s, label, x - d * 0.2, y + (d - size * 1.25) / 2, d * 1.4, size, TRUE, 1,
+         &ink, TRUE);
+  }
+  if (gone)
+    gtk_snapshot_pop(s);
+}
+
+static void
+draw_ruby(GtkSnapshot *s, double x, double y, double d)
+{
+  GskPathBuilder *pb = gsk_path_builder_new();
+  gsk_path_builder_move_to(pb, x + d * 0.15, y + d * 0.35);
+  gsk_path_builder_line_to(pb, x + d * 0.35, y + d * 0.1);
+  gsk_path_builder_line_to(pb, x + d * 0.65, y + d * 0.1);
+  gsk_path_builder_line_to(pb, x + d * 0.85, y + d * 0.35);
+  gsk_path_builder_line_to(pb, x + d * 0.5, y + d * 0.92);
+  gsk_path_builder_close(pb);
+  GskPath *path = gsk_path_builder_free_to_path(pb);
+  GdkRGBA red, light;
+  rgba(&red, "#c8203a");
+  rgba(&light, "rgba(255,255,255,0.45)");
+  gtk_snapshot_append_fill(s, path, GSK_FILL_RULE_WINDING, &red);
+  gsk_path_unref(path);
+  pb = gsk_path_builder_new();
+  gsk_path_builder_move_to(pb, x + d * 0.35, y + d * 0.1);
+  gsk_path_builder_line_to(pb, x + d * 0.65, y + d * 0.1);
+  gsk_path_builder_line_to(pb, x + d * 0.5, y + d * 0.35);
+  gsk_path_builder_close(pb);
+  path = gsk_path_builder_free_to_path(pb);
+  gtk_snapshot_append_fill(s, path, GSK_FILL_RULE_WINDING, &light);
+  gsk_path_unref(path);
+}
+
+/* Draws the costs of a location in the area; FALSE if it has none. */
+static gboolean
+draw_costs(CpBoard *b, GtkSnapshot *s, JsonObject *info, double x, double y, double w,
+           double h)
+{
+  JsonArray *buys = opt_array(info, "buys");
+  JsonArray *cost = opt_array(info, "cost");
+  if (buys) {
+    JsonArray *pays = opt_array(info, "pays");
+    int n = json_array_get_length(buys);
+    double cap = h * 0.36;
+    double d = MIN((h - cap) * 0.92, w / (n * 1.25));
+    double gap = d * 0.25, total = n * d + (n - 1) * gap;
+    double x0 = x + (w - total) / 2, y0 = y + (h - d - cap) / 2;
+    GdkRGBA gold;
+    rgba(&gold, "#7a5a10");
+    for (int i = 0; i < n; i++) {
+      double cx = x0 + i * (d + gap);
+      draw_icon(b, s, json_array_get_string_element(buys, i), 0, FALSE, cx, y0, d);
+      if (pays && i < (int) json_array_get_length(pays)) {
+        char num[8];
+        g_snprintf(num, sizeof num, "%d", (int) json_array_get_int_element(pays, i));
+        text(b, s, num, cx - gap, y0 + d + cap * 0.02, d + 2 * gap, cap * 0.85, TRUE, 1,
+             &gold, TRUE);
+      }
+    }
+    return TRUE;
+  }
+  if (!cost)
+    return FALSE;
+  int n = json_array_get_length(cost);
+  const char *reward = json_object_get_string_member_with_default(info, "reward", "");
+  gboolean tile = strcmp(reward, "tile") == 0;
+  /* Mosques show their two tiles side by side; the rest "cost -> reward". */
+  double slots = tile ? n : n + 1.6; /* the arrow is narrow */
+  double d = MIN(h * 0.85, w / (slots * 1.2));
+  double gap = d * 0.2, arrow = d * 0.6;
+  double total = n * d + (tile ? 0 : arrow + d) + (tile ? n - 1 : n + 1) * gap;
+  double cx = x + (w - total) / 2, y0 = y + (h - d) / 2;
+  for (int i = 0; i < n; i++) {
+    JsonObject *c = json_array_get_object_element(cost, i);
+    draw_icon(b, s, json_object_get_string_member_with_default(c, "k", "unknown"),
+              json_object_get_int_member_with_default(c, "n", 0),
+              json_object_get_boolean_member_with_default(c, "gone", FALSE), cx, y0, d);
+    cx += d + gap;
+  }
+  if (!tile) {
+    GdkRGBA ink;
+    rgba(&ink, "#2b2418");
+    text(b, s, "→", cx - gap * 0.5, y0 + d * 0.1, arrow + gap, d * 0.6, TRUE, 1, &ink, TRUE);
+    cx += arrow + gap;
+    draw_ruby(s, cx, y0, d);
+  }
+  return TRUE;
+}
+
+/* ------------------------------------------------------------------ */
 
 static void
 draw_tile(CpBoard *b, GtkSnapshot *s, int cell)
@@ -359,7 +544,10 @@ draw_tile(CpBoard *b, GtkSnapshot *s, int cell)
   y += text(b, s, member_str(info, "name"), r.origin.x + pad, y, r.size.width - 2 * pad,
             b->th * 0.082, TRUE, 1, &ink, FALSE);
   const char *st = member_str(info, "status");
-  if (*st)
+  double bottom = r.origin.y + r.size.height - pad * 0.6;
+  if (draw_costs(b, s, info, r.origin.x + pad, y, r.size.width - 2 * pad, bottom - y))
+    ; /* the icons say it; the full text is in the tooltip */
+  else if (*st)
     text(b, s, st, r.origin.x + pad, y + b->th * 0.01, r.size.width - 2 * pad,
          b->th * 0.062, FALSE, 2, &status, FALSE);
   else

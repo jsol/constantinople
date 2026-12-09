@@ -119,7 +119,7 @@ extend_wheelbarrow(Game *g, int pi)
   glog(g, "%s extends the wheelbarrow (%d of 3): room for %d of each good.",
        p->name, p->extensions, cap(p));
   if (p->extensions == 3)
-    gain_ruby(g, pi, "for the third wheelbarrow extension");
+    gain_ruby(g, pi, L_WAINWRIGHT, "for the third wheelbarrow extension");
 }
 
 static void
@@ -398,7 +398,7 @@ palace(Game *g, int pi)
     p->goods[k]--;
     glog(g, "%s pays 1 %s.", p->name, good_names[k]);
   }
-  gain_ruby(g, pi, "from the Sultan's Palace");
+  gain_ruby(g, pi, L_PALACE, "from the Sultan's Palace");
   g->palace_step = MIN(5, g->palace_step + 1);
 }
 
@@ -431,8 +431,9 @@ take_mosque_tile(Game *g, int pi, int good)
   int other = good == RED ? GREEN : good == GREEN ? RED
             : good == YELLOW ? BLUE : YELLOW;
   if (p->tiles & TILE(other))
-    gain_ruby(g, pi, good <= GREEN ? "for two Small Mosque tiles"
-                                   : "for two Great Mosque tiles");
+    gain_ruby(g, pi, good <= GREEN ? L_SMALL_MOSQUE : L_GREAT_MOSQUE,
+                   good <= GREEN ? "for two Small Mosque tiles"
+                                 : "for two Great Mosque tiles");
 }
 
 static void
@@ -471,7 +472,7 @@ gemstone(Game *g, int pi)
     return;
   p->coins -= g->gem_price;
   glog(g, "%s pays %d coins.", p->name, g->gem_price);
-  gain_ruby(g, pi, "from the Gemstone Dealer");
+  gain_ruby(g, pi, L_GEMSTONE, "from the Gemstone Dealer");
   g->gem_price = MIN(23, g->gem_price + 1);
 }
 
@@ -677,7 +678,7 @@ tavern_action(Game *g, int pi, int *discount)
     for (int i = 0; i < 3; i++)
       ask_add(g, O_LOC, locs[i], 0, "%s", loc_names[locs[i]])->loc = locs[i];
     int loc = ask(g).a;
-    gain_ruby(g, pi, "at the Tavern");
+    gain_ruby(g, pi, L_TAVERN, "at the Tavern");
     if (loc == L_PALACE)
       g->palace_step = MIN(5, g->palace_step + 1);
     else if (loc == L_GEMSTONE)
@@ -703,7 +704,7 @@ coffee_house(Game *g, int pi)
     return;
   p->coffee -= g->coffee_price;
   glog(g, "%s pays %d coffee.", p->name, g->coffee_price);
-  gain_ruby(g, pi, "from the Coffee House");
+  gain_ruby(g, pi, L_COFFEE_HOUSE, "from the Coffee House");
   g->coffee_price = MIN(10, g->coffee_price + 1);
 }
 

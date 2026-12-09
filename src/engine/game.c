@@ -282,10 +282,12 @@ gain_coffee(Game *g, int pi, int n)
 }
 
 void
-gain_ruby(Game *g, int pi, const char *how)
+gain_ruby(Game *g, int pi, int loc, const char *how)
 {
   Player *p = &g->p[pi];
   p->rubies++;
+  if (pi == g->cur.seat && g->cur.nrubies < GAME_TURN_MAX_RUBIES)
+    g->cur.ruby_loc[g->cur.nrubies++] = loc;
   glog(g, "%s takes a ruby %s (now %d).", p->name, how, p->rubies);
 }
 
@@ -1047,6 +1049,10 @@ play_turn(Game *g, int pi)
   }
   g->yellow_used = FALSE;
   g->did_action = 0;
+  memset(&g->cur, 0, sizeof g->cur);
+  g->cur.seat = pi;
+  g->cur.round = g->turn_no / g->n;
+  g->cur.guild = -1;
   glog(g, "-- %s's turn --", p->name);
   for (;;) {
     ask_begin(g, pi, "Your turn: move your merchant, or play a card");
@@ -1063,11 +1069,13 @@ play_turn(Game *g, int pi)
     add_anytime(g, pi);
     Opt o = ask(g);
     if (o.id == O_MOVE) {
+      g->cur.loc = o.a;
       do_move(g, pi, o.a, o.b);
       arrive(g, pi, o.a);
       break;
     }
     if (o.id == O_GUILD) {
+      g->cur.guild = o.a;
       if (play_guild(g, pi, o.a))
         continue; /* the fountain card gives a whole new turn */
       break;
@@ -1075,6 +1083,11 @@ play_turn(Game *g, int pi)
     handle_anytime(g, pi, &o);
   }
   end_window(g, pi);
+  g->cur.actions = g->did_action;
+  g->cur.coins = p->coins;
+  g->cur.rubies = p->rubies;
+  if (g->history)
+    g_array_append_val(g->history, g->cur);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1128,6 +1141,7 @@ game_new(int nplayers, const char *const *names, const GameOptions *options,
   g->io = io;
   g->io_data = io_data;
   g->log = g_ptr_array_new_with_free_func(g_free);
+  g->history = g_array_new(FALSE, FALSE, sizeof(GameTurn));
   g->o = g_new0(Opt, MAX_OPTS);
   g->turn_choices = g_array_new(FALSE, FALSE, sizeof(int));
   g->turn_random = g_array_new(FALSE, FALSE, sizeof(int));
@@ -1204,6 +1218,7 @@ game_free(Game *g)
   g_clear_pointer(&g->gdeck, g_array_unref);
   g_clear_pointer(&g->gdisc, g_array_unref);
   g_clear_pointer(&g->log, g_ptr_array_unref);
+  g_clear_pointer(&g->history, g_array_unref);
   g_clear_pointer(&g->turn_choices, g_array_unref);
   g_clear_pointer(&g->turn_random, g_array_unref);
   g_clear_pointer(&g->rand_script, g_array_unref);
@@ -1268,6 +1283,7 @@ game_clone(Game *g)
   c->o = g_new(Opt, MAX_OPTS);
   memcpy(c->o, g->o, sizeof(Opt) * g->nopts);
   c->log = NULL;
+  c->history = NULL;
   c->turn_start = NULL;
   c->turn_choices = NULL;
   c->turn_random = NULL;
@@ -1397,4 +1413,35 @@ game_check_invariants(Game *g, GString *err)
       ok = FALSE;
     }
   return ok;
+}
+
+const GameTurn *
+game_history(Game *g, int *n)
+{
+  *n = g->history ? (int) g->history->len : 0;
+  return g->history ? (const GameTurn *) g->history->data : NULL;
+}
+
+int
+game_location_cell(Game *g, int loc)
+{
+  return loc >= 1 && loc <= NLOC ? g->cell[loc] : -1;
+}
+
+int
+game_coins(Game *g, int seat)
+{
+  return seat >= 0 && seat < g->n ? g->p[seat].coins : 0;
+}
+
+const char *
+game_location_name(int loc)
+{
+  return loc >= 1 && loc <= NLOC ? loc_names[loc] : "";
+}
+
+const char *
+game_guild_name(int card)
+{
+  return card >= 0 && card < NGUILD ? guild_names[card] : "";
 }

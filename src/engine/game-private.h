@@ -222,6 +222,8 @@ struct Game {
   guint did_action; /* bit per location whose action was done this turn */
 
   GPtrArray *log; /* NULL in simulations */
+  GArray *history; /* of GameTurn; NULL in simulations */
+  GameTurn cur;    /* the turn in progress */
   int log_seq;
 
   /* Record of the turn in progress, for planning bots: the game as it was
@@ -273,7 +275,7 @@ int cap(const Player *p);
 void gain_good(Game *g, int pi, int good, int n);
 void gain_coins(Game *g, int pi, int n);
 void gain_coffee(Game *g, int pi, int n);
-void gain_ruby(Game *g, int pi, const char *how);
+void gain_ruby(Game *g, int pi, int loc, const char *how);
 int choose_good(Game *g, int pi, const char *why, gboolean with_coffee, gboolean only_gainable);
 void gain_goods_choice(Game *g, int pi, int n, const char *why);
 int has_card(GArray *hand, int type);

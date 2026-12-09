@@ -134,6 +134,89 @@ loc_status(Game *g, int loc)
   }
 }
 
+/* Structured costs for clients that draw them:
+ *   markets: "buys" (5 goods, sorted by colour; "unknown" when hidden) and
+ *            "pays" (coins for selling 1-5 of them);
+ *   Gemstone Dealer, Coffee House, Sultan's Palace, mosques: "cost", a list
+ *            of {"k": red|green|yellow|blue|any|coins|coffee, "n", "gone"},
+ *            and "reward": "ruby" or "tile". */
+static const char *const kind_names[NGOODS + 1] = { "red", "green", "yellow", "blue", "coffee" };
+
+static void
+add_cost(JsonBuilder *b, const char *k, int n, gboolean gone)
+{
+  if (n <= 0 && !gone)
+    return;
+  json_builder_begin_object(b);
+  json_builder_set_member_name(b, "k");
+  json_builder_add_string_value(b, k);
+  json_builder_set_member_name(b, "n");
+  json_builder_add_int_value(b, n);
+  if (gone) {
+    json_builder_set_member_name(b, "gone");
+    json_builder_add_boolean_value(b, TRUE);
+  }
+  json_builder_end_object(b);
+}
+
+static void
+loc_costs(JsonBuilder *b, Game *g, int loc)
+{
+  const char *reward = "ruby";
+  switch (loc) {
+  case L_SMALL_MARKET:
+  case L_LARGE_MARKET: {
+    int m = loc == L_LARGE_MARKET, seq = g->mactive[m];
+    json_builder_set_member_name(b, "buys");
+    json_builder_begin_array(b);
+    int shown = 0;
+    if (seq >= 0)
+      for (int k = 0; k < NGOODS; k++)
+        for (int i = 0; i < market_seq_count(m, seq, k); i++, shown++)
+          json_builder_add_string_value(b, kind_names[k]);
+    for (; shown < 5; shown++)
+      json_builder_add_string_value(b, "unknown");
+    json_builder_end_array(b);
+    json_builder_set_member_name(b, "pays");
+    json_builder_begin_array(b);
+    for (int i = 1; i <= 5; i++)
+      json_builder_add_int_value(b, market_coins(m, i));
+    json_builder_end_array(b);
+    return;
+  }
+  case L_GEMSTONE:
+  case L_COFFEE_HOUSE:
+  case L_PALACE:
+  case L_SMALL_MOSQUE:
+  case L_GREAT_MOSQUE:
+    break;
+  default:
+    return;
+  }
+  json_builder_set_member_name(b, "cost");
+  json_builder_begin_array(b);
+  if (loc == L_GEMSTONE) {
+    add_cost(b, "coins", g->gem_price, FALSE);
+  } else if (loc == L_COFFEE_HOUSE) {
+    add_cost(b, "coffee", g->coffee_price, FALSE);
+  } else if (loc == L_PALACE) {
+    const int *c = palace_cost(g->palace_step);
+    for (int k = 0; k < NGOODS; k++)
+      add_cost(b, kind_names[k], c[k], FALSE);
+    add_cost(b, "any", c[4], FALSE);
+  } else {
+    int a = loc == L_SMALL_MOSQUE ? RED : YELLOW;
+    for (int k = a; k <= a + 1; k++) {
+      gboolean gone = g->mosque_taken[k] >= 4;
+      add_cost(b, kind_names[k], gone ? 0 : mosque_requirement(g, k), gone);
+    }
+    reward = "tile";
+  }
+  json_builder_end_array(b);
+  json_builder_set_member_name(b, "reward");
+  json_builder_add_string_value(b, reward);
+}
+
 static char *
 to_string(JsonBuilder *b)
 {
@@ -193,6 +276,7 @@ game_state_json(Game *g, int seat)
     json_builder_set_member_name(b, "status");
     json_builder_add_string_value(b, st ? st : "");
     g_free(st);
+    loc_costs(b, g, l);
     json_builder_end_object(b);
   }
   json_builder_end_array(b);
