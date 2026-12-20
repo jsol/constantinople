@@ -84,29 +84,47 @@ gives the old greedy bot, which moves almost at random.
 | Path | What |
 | --- | --- |
 | `src/engine/` | The rules: `game.c` (setup, turns, movement, assistants, encounters, dice), `actions.c` (the 20 locations), `cards.c` (Caravansery and Guild cards), `state.c` (JSON snapshots) |
-| `src/server/main.c` | HTTP API, WebSocket protocol, one thread per game |
+| `src/server/main.c` | HTTP API and WebSocket protocol, all on one main loop |
 | `src/engine/sim.c`, `planner.c` | Planning contexts, preference weights and the look-ahead search |
 | `src/bot/` | Greedy fallback strategy and the bot client |
 | `src/lab/main.c` | `constantinopel-lab`: bot matches and weight evolution |
 | `web/` | Browser client, embedded in the server binary as a GResource |
 | `src/gtk/` | `constantinopel-gtk`: `net.c` (HTTP and WebSocket), `board.c` (the board widget), `art.c` (built-in or custom tile art), `main.c` (pages, sidebar, preferences) |
 | `art/` | Built-in tile illustrations and the script that generates them |
-| `tests/test-engine.c` | Plays many complete games in-process |
+| `tests/test-engine.c` | Plays many complete games in-process; `tests/data/golden.txt` holds reference games |
 
 ### How the engine asks for decisions
 
 Each decision is a **prompt**: a question with a list of legal options. A
-client answers with an option index. The engine runs each game in its own
-thread and blocks until the answer arrives. Validation is therefore
-trivial: any index in range is a legal move. Bots and the GUI need no rules
-knowledge. Larger choices are split into small steps, for example the Exchange
-card is "give one item / done", repeated.
+client answers with an option index. Validation is therefore trivial: any
+index in range is a legal move. Bots and the GUI need no rules knowledge.
+Larger choices are split into small steps, for example the Exchange card is
+"give one item / done", repeated.
 
-**Undo** restores the snapshot taken when the turn began and replays every
-choice of the turn but the last; the random generator is part of the
-snapshot, so the dice and cards come out the same. Choices made before a die
-roll, a card draw, a market sequence change or another seat's decision are
-locked (`game_can_undo()`).
+The engine is driven by decisions. `game_new()` sets up a game and runs the
+rules up to the first prompt. `game_choose(game, i)` answers it and runs on
+to the next prompt or the end of the game. Prompts with a single option are
+never asked.
+
+- **Everything is data.** The rules run as procedures (a turn, a location's
+  action, a card, a dice roll) on an explicit stack of frames inside the
+  `Game`, not on the C stack. A handler is called with its frame. It moves
+  to another step, calls a procedure, asks (builds a prompt and waits for
+  the answer), or finishes with a result for its caller. Building a prompt
+  never changes anything, so the pending prompt can always be built again
+  from the state. A game can therefore be copied, serialized and restored at
+  any decision.
+- **Decisions.** Every decision is recorded as `{seat, option}`
+  (`game_decisions()`). The seed plus the decisions are the whole game:
+  `game_replay()` resolves them again and reaches the same position.
+- **Undo** puts the game back as it was when the turn began and resolves the
+  turn's choices again, all but the last. The random generator is part of
+  that snapshot, so the dice and cards come out the same. Choices made
+  before a die roll, a card draw, a market sequence change or another seat's
+  decision are locked (`game_can_undo()`).
+- **The server** calls `game_choose()`/`game_undo()` when an answer arrives
+  and broadcasts the new state, all on its main loop. Tests and the lab use
+  `game_run()`, which asks a callback at every decision.
 
 ## Planning bots
 
@@ -124,13 +142,13 @@ card type. It then makes the decision that starts the best line.
   The weights can then settle on what those outcomes are worth on average.
   Dice prompts that happen for real (announcing a Tea House number, using
   the red tile or die card) are decided from the expected value instead.
+  The bot's opponents are frozen, too: only its own turns are played.
 - **No cheating.** The planner sees the game as the bot would: opponents'
   hands, the draw piles and the face-down Guild discards are unknown cards.
-- **How it simulates.** The engine is blocking, so a position cannot be
-  copied in the middle of a turn. Instead the engine keeps the game as it was
-  when the current turn began, plus the choices and random results of the
-  turn so far: a *planning context*. Every simulation replays that context
-  and then follows one line of choices.
+- **How it simulates.** A *planning context* is a copy of the game at the
+  decision being made, as the bot may know it. Every simulation copies the
+  context and follows one line of choices with `game_choose()`, through as
+  many of its own turns as the depth asks for.
 - **Search.** The search is a beam search. After every decision step it
   keeps the `beam` best lines per option of the decision being made, so each
   option is followed to the horizon. Lines reaching the same position are
@@ -138,7 +156,9 @@ card type. It then makes the decision that starts the best line.
   turn the bot follows its plan until something unexpected happens (a new
   random result, or a prompt the plan did not foresee), and then replans.
 - **Network bots.** They ask the server for planning contexts by joining with
-  `"planner": true`. Their prompts then carry a `"plan"` object.
+  `"planner": true`. Their prompts then carry a `"plan"` object: the
+  position, including the procedure stack, from which the bot rebuilds the
+  prompt (format version 2).
 
 ### Experiments
 

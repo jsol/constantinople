@@ -1,10 +1,16 @@
 /* Public API of the Constantinopel rules engine.
  *
- * The engine is a blocking state machine: game_run() plays a whole game and
- * every time a player has to decide something it calls GameIO.choose() with a
- * list of legal options (see game_prompt_*).  choose() must return the index
- * of one of them.  The server runs each game in its own thread and blocks in
- * choose() until the client answers; tests and bots answer synchronously. */
+ * The engine is driven by decisions.  game_new() sets up a game and runs the
+ * rules until the first decision; the decision is described by the prompt
+ * (game_prompt_*): a seat, a question and a list of legal options.
+ * game_choose() takes the index of one of them and runs the rules on, until
+ * the next decision or the end of the game.  Prompts with a single option
+ * are never asked.
+ *
+ * Every decision is recorded (game_decisions()): together with the seed
+ * they are the whole game, and game_replay() plays them again.  Within a
+ * turn, game_undo() takes back the last choice, as long as nothing hidden
+ * came to light since. */
 #pragma once
 
 #include <glib.h>
@@ -23,37 +29,50 @@ typedef struct {
   gboolean shared_assistant;
 } GameOptions;
 
-/* GameIO.choose may return this instead of an option, when game_can_undo()
- * says so: the seat's last choice this turn is taken back, and the prompt it
- * was made at is asked again. */
-#define GAME_CHOICE_UNDO (-2)
-
+/* One decision: who made it and which option (index) they chose. */
 typedef struct {
-  /* Called on the game thread.  Returns an index in [0, game_prompt_n()),
-   * or GAME_CHOICE_UNDO. */
-  int (*choose)(Game *game, int seat, gpointer data);
-  /* Called once when the game is over (optional). */
-  void (*finished)(Game *game, gpointer data);
-  /* Planning simulations only: called after each simulated turn. */
-  void (*turn_done)(Game *game, int seat, gpointer data);
-} GameIO;
+  int seat;
+  int option;
+} GameDecision;
 
+/* Sets up a game and runs it to the first decision. */
 Game *game_new(int nplayers, const char *const *names,
-               const GameOptions *options, guint32 seed,
-               const GameIO *io, gpointer io_data);
+               const GameOptions *options, guint32 seed);
 void game_free(Game *game);
+guint32 game_seed(Game *game);
 
-/* Plays the whole game; returns when it is over. */
-void game_run(Game *game);
-
-/* The prompt currently being asked (valid inside choose()). */
-int game_prompt_id(Game *game);
-int game_prompt_seat(Game *game);
-const char *game_prompt_text(Game *game);
+/* Answers the prompt with option i and runs the game to the next decision.
+ * FALSE (and nothing happens) when there is no prompt or i is out of range. */
+gboolean game_choose(Game *game, int i);
 /* Can the seat being asked take back its last choice?  Only during its own
  * turn, and only while nothing new has come to light since that choice:
  * no dice, no cards drawn, no market sequence, no other player's decision. */
 gboolean game_can_undo(Game *game);
+/* Takes back the last choice: the prompt it was made at is asked again. */
+gboolean game_undo(Game *game);
+
+/* Every decision so far, in order (undone ones are gone). */
+const GameDecision *game_decisions(Game *game, int *n);
+/* Plays a game again from its setup and decisions; NULL if they do not fit. */
+Game *game_replay(int nplayers, const char *const *names,
+                  const GameOptions *options, guint32 seed,
+                  const GameDecision *decisions, int n);
+
+/* For callers that answer prompts in a loop: game_run() asks choose() at
+ * every decision until the game is over, then calls finished(). */
+#define GAME_CHOICE_UNDO (-2)
+typedef struct {
+  /* Returns an index in [0, game_prompt_n()), or GAME_CHOICE_UNDO when
+   * game_can_undo() says so. */
+  int (*choose)(Game *game, int seat, gpointer data);
+  void (*finished)(Game *game, gpointer data); /* optional */
+} GameIO;
+void game_run(Game *game, const GameIO *io, gpointer data);
+
+/* The decision waiting to be made.  The seat is -1 when the game is over. */
+int game_prompt_id(Game *game);
+int game_prompt_seat(Game *game);
+const char *game_prompt_text(Game *game);
 int game_prompt_n(Game *game);
 const char *game_prompt_kind(Game *game, int i);
 const char *game_prompt_label(Game *game, int i);

@@ -3,8 +3,6 @@
 
 #include "engine/game.h"
 
-#include <setjmp.h>
-
 #define ROWS 4
 #define COLS 5
 #define NLOC 20
@@ -12,6 +10,7 @@
 #define MAX_ASSISTANTS 32
 #define MAX_BARRIERS 1 /* there is a single barrier, which moves */
 #define LOG_KEEP 150
+#define MAX_FRAMES 48
 #define RESOURCE_MAX 250
 #define RUBIES_TO_END 6
 
@@ -144,8 +143,80 @@ enum { MV_NORMAL, MV_STRAIGHT, MV_ZERO, MV_34, MV_CORNER, MV_STAY };
 /* Dice modifications (Opt.a for O_DICE_MOD). */
 enum { DM_RED4_0, DM_RED4_1, DM_REROLL, DM_SIX_0, DM_SIX_1 };
 
-/* Why a location action is carried out. */
-typedef enum { CTX_MERCHANT, CTX_COUSIN, CTX_TAVERN, CTX_GUILD, CTX_REDO } Ctx;
+/* ------------------------------------------------------------------ */
+/* Procedures
+ *
+ * The rules run as procedures on an explicit stack of frames, so that the
+ * whole game, including where it is in the middle of a turn, is plain data:
+ * it can be copied, saved and restored at any decision.
+ *
+ * A procedure is a handler that is called with its frame and returns what
+ * the driver should do next:
+ *   RUN   go on: the handler moved to another step or called a procedure
+ *         (pushed a frame) that runs first;
+ *   ASK   the handler built a prompt and waits for the answer: the driver
+ *         calls it again, at the same step, with g->answer set;
+ *   DONE  the procedure is finished (its frame is popped); a result for
+ *         the caller is in g->ret;
+ *   STOP  leave the driver (end of a simulated turn, end of the game).
+ * Building a prompt must not change anything, so that the prompt can be
+ * built again from the state alone (see rebuild_prompt()). */
+typedef enum { RUN, ASK, DONE, STOP } Res;
+
+typedef enum {
+  /* game.c */
+  P_GAME,
+  P_TURN,
+  P_ARRIVE,
+  P_ASSISTANT_PHASE,
+  P_MERCHANT_PHASE,
+  P_ENCOUNTERS,
+  P_ENCOUNTER,
+  P_PAY_ENCOUNTER,
+  P_END_WINDOW,
+  P_CHOOSE_GOOD,
+  P_GOODS_CHOICE,
+  P_COUSIN_REWARD,
+  P_RETURN_ASSISTANT,
+  P_FOUNTAIN_RETURN,
+  P_ROLL_DICE,
+  /* actions.c */
+  P_LOCATION,
+  P_WAINWRIGHT,
+  P_WAREHOUSE,
+  P_CARAVANSERY,
+  P_BLACK_MARKET,
+  P_TEA_HOUSE,
+  P_MARKET,
+  P_POLICE,
+  P_PALACE,
+  P_MOSQUE,
+  P_GEMSTONE,
+  P_ROASTING,
+  P_GUILD_HALL,
+  P_TAVERN,
+  P_TAVERN_BARRIER,
+  P_COFFEE_HOUSE,
+  /* cards.c */
+  P_CARAVAN,
+  P_DICE_RESOURCES,
+  P_EXCHANGE,
+  P_GUILD,
+  P_MOSQUE_CARD,
+  NPROC
+} Proc;
+
+typedef struct {
+  int proc; /* Proc */
+  int step;
+  int pi;   /* the player it is about */
+  /* Arguments and locals; what they mean depends on the procedure. */
+  int a, b, c, d;
+  int i, n;
+  char text[96]; /* prompt text argument */
+} Frame;
+
+typedef Res (*Handler)(Game *g, Frame *f);
 
 typedef struct {
   OptId id;
@@ -185,9 +256,8 @@ struct Game {
   int n;
   Player p[GAME_MAX_PLAYERS];
   GameOptions opts;
-  GRand *rng;
-  const GameIO *io;
-  gpointer io_data;
+  guint32 seed;
+  GRand *rng; /* NULL in simulations */
 
   int board[NLOC];      /* cell -> location */
   int cell[NLOC + 1];   /* location -> cell */
@@ -217,6 +287,12 @@ struct Game {
   gboolean finishing, ended;
   guint winners;
 
+  /* Where the rules are: the procedure stack. */
+  Frame stack[MAX_FRAMES];
+  int depth;
+  int answer; /* for the top frame's prompt, -1: none yet */
+  int ret;    /* result of the procedure that just finished */
+
   /* Prompt being asked. */
   int prompt_seat;
   int prompt_id;
@@ -225,6 +301,7 @@ struct Game {
   int nopts;
 
   /* Per turn. */
+  int roll_d[2]; /* the dice of the last P_ROLL_DICE */
   gboolean yellow_used;
   guint did_action; /* bit per location whose action was done this turn */
 
@@ -233,30 +310,29 @@ struct Game {
   GameTurn cur;    /* the turn in progress */
   int log_seq;
 
-  /* Record of the turn in progress, for planning bots: the game as it was
-   * when the turn began, the choices made since (prompts with more than one
-   * option) and every random outcome since. */
-  Game *turn_start;
-  GArray *turn_choices;
-  GArray *turn_random;
+  /* Every decision of the game, in order (real games only). */
+  GArray *decisions; /* GameDecision */
 
-  /* Undo (real games only).  turn_choices up to undo_floor cannot be taken
-   * back: something was revealed, or another seat decided, after them.  An
-   * undo restores turn_start and replays the choices kept, from replay. */
-  jmp_buf *undo_jb;   /* set while a turn is played */
+  /* The turn in progress: the game as it was when the turn began, the
+   * choices made since and how many random outcomes came up.  Undo restores
+   * turn_start and resolves the choices kept again; choices up to
+   * undo_floor cannot be taken back (something was revealed, or another
+   * seat decided, after them).  Planning contexts carry the choices, too. */
+  Game *turn_start;     /* real games only */
+  GArray *turn_choices; /* int */
+  int turn_random;
   guint undo_floor;
-  GArray *replay;
-  guint replay_pos;
-  guint turn_log_len; /* log length when the turn began */
+  guint turn_log_len;   /* log length when the turn began */
+  guint turn_decisions; /* decisions->len when the turn began */
 
-  /* Simulation (planning) state; see sim.c. */
-  gboolean sim;         /* this is a planning copy */
-  int solo_seat;        /* simulations only play this seat's turns */
-  int planner_seat;     /* in a planning context: whose view it is */
-  gboolean fog;         /* past the decision point: randomness is unknown */
-  GArray *rand_script;  /* random outcomes to replay (simulations) */
-  guint rand_pos;
-  GArray *choice_script; /* choices to replay up to the decision point */
+  /* Simulation (planning) state; see sim.c.  A simulation knows nothing
+   * random: dice rolls and draws become events and unknown cards. */
+  gboolean sim;     /* this is a planning copy */
+  int solo_seat;    /* simulations only play this seat's turns */
+  int planner_seat; /* in a planning context: whose view it is */
+  int sim_turns;    /* turns a simulation has finished */
+  gboolean waiting; /* stopped at a prompt with several options */
+  guint64 turn_key; /* identifies the turn in progress (public facts only) */
   int ev_tea, ev_black_market, ev_blue_roll, ev_dice_resources;
   /* The same events for a player with the red tile, which improves the roll
    * (Tea House 4.9 -> 7.1 coins, Black Market 0.94 -> 1.63 blue goods). */
@@ -274,12 +350,26 @@ extern const char *const opt_kinds[NOPTKIND];
 void glog(Game *g, const char *fmt, ...) G_GNUC_PRINTF(2, 3);
 void ask_begin(Game *g, int seat, const char *fmt, ...) G_GNUC_PRINTF(3, 4);
 Opt *ask_add(Game *g, OptId id, int a, int b, const char *fmt, ...) G_GNUC_PRINTF(5, 6);
-Opt ask(Game *g);
+
+/* Procedures (see above). */
+extern const Handler proc_handlers[NPROC];
+/* Calls procedure `proc` for player pi; the caller f goes on at step `next`
+ * when it is done.  Returns the new frame, for its arguments. */
+Frame *call(Game *g, Frame *f, int next, Proc proc, int pi);
+/* Is there an answer to the prompt this frame asked?  answer() takes it. */
+gboolean answered(Game *g);
+Opt answer(Game *g);
+/* Finishes a procedure with a result for its caller. */
+Res done(Game *g, int ret);
+/* Runs the procedures until a decision is needed, or the game (or a
+ * simulated turn) ends. */
+void game_resume(Game *g);
+/* Builds the pending prompt again from the state (after a restore). */
+gboolean rebuild_prompt(Game *g);
 
 int die(Game *g);
 int random_below(Game *g, int n);
-void record_random(Game *g, int v);
-int replay_random(Game *g);
+void record_random(Game *g);
 gboolean fogged(Game *g);
 Game *game_clone(Game *g);
 
@@ -287,7 +377,6 @@ Game *game_clone(Game *g);
 guint64 game_sim_hash(Game *g);
 guint64 game_prompt_signature(Game *g);
 int roll_plain(Game *g);
-int roll_dice(Game *g, int pi, gboolean red_ok, const char *what, int out[2]);
 void discard_caravan(Game *g, int pi, int type);
 int goods_total(const Player *p);
 int cap(const Player *p);
@@ -295,25 +384,28 @@ void gain_good(Game *g, int pi, int good, int n);
 void gain_coins(Game *g, int pi, int n);
 void gain_coffee(Game *g, int pi, int n);
 void gain_ruby(Game *g, int pi, int loc, const char *how);
-int choose_good(Game *g, int pi, const char *why, gboolean with_coffee, gboolean only_gainable);
-void gain_goods_choice(Game *g, int pi, int n, const char *why);
+/* P_CHOOSE_GOOD: a = with_coffee, b = only_gainable, text = the question;
+ * returns the good (or COFFEE), -1 when nothing can be chosen.
+ * P_GOODS_CHOICE: n goods of the player's choice, text = the question.
+ * P_ROLL_DICE: a = red tile allowed, text = what for; returns the sum, and
+ * leaves the dice in roll_d. */
+Frame *call_choose_good(Game *g, Frame *f, int next, int pi, const char *why,
+                        gboolean with_coffee, gboolean only_gainable);
+Frame *call_roll_dice(Game *g, Frame *f, int next, int pi, gboolean red_ok,
+                      const char *what);
 int has_card(GArray *hand, int type);
 void remove_card(GArray *hand, int type);
 gboolean draw_caravan(Game *g, int pi);
 gboolean draw_guild(Game *g, int pi);
-void cousin_reward(Game *g, int pi);
 void send_cousin_home(Game *g, int pi);
 int exclusive_on_board(Game *g, int pi);
-void return_assistant_choice(Game *g, int pi, const char *why);
 void add_assistant(Game *g, int pi);
-void fountain_return(Game *g, int pi);
 
 /* actions.c */
 void extend_wheelbarrow(Game *g, int pi);
 void goods_desc(char *buf, gsize len, const int c[NGOODS]);
-void location_action(Game *g, int pi, int loc, Ctx ctx);
-void tea_house(Game *g, int pi, gboolean red_ok, int mult);
-void tavern_action(Game *g, int pi, int *discount);
+/* P_LOCATION: a = location.  P_TEA_HOUSE: a = red tile allowed, b = income
+ * multiplier.  P_TAVERN: a = coffee discount; returns the discount left. */
 gboolean mosque_tile_available(Game *g, int pi, int good, int need);
 void take_mosque_tile(Game *g, int pi, int good);
 const int *palace_cost(int step);
@@ -329,7 +421,45 @@ int mosque_requirement(Game *g, int good);
 int tavern_ruby_goods(int alt, int good);
 
 /* cards.c */
+/* P_CARAVAN: a = card.  P_GUILD: a = card; returns TRUE when the player
+ * gets a new turn afterwards. */
 gboolean caravan_anytime_ok(Game *g, int pi, int type);
-void play_caravan(Game *g, int pi, int type);
 gboolean guild_playable(Game *g, int pi, int type);
-gboolean play_guild(Game *g, int pi, int type);
+
+/* The handlers, by file. */
+Res h_game(Game *g, Frame *f);
+Res h_turn(Game *g, Frame *f);
+Res h_arrive(Game *g, Frame *f);
+Res h_assistant_phase(Game *g, Frame *f);
+Res h_merchant_phase(Game *g, Frame *f);
+Res h_encounters(Game *g, Frame *f);
+Res h_encounter(Game *g, Frame *f);
+Res h_pay_encounter(Game *g, Frame *f);
+Res h_end_window(Game *g, Frame *f);
+Res h_choose_good(Game *g, Frame *f);
+Res h_goods_choice(Game *g, Frame *f);
+Res h_cousin_reward(Game *g, Frame *f);
+Res h_return_assistant(Game *g, Frame *f);
+Res h_fountain_return(Game *g, Frame *f);
+Res h_roll_dice(Game *g, Frame *f);
+Res h_location(Game *g, Frame *f);
+Res h_wainwright(Game *g, Frame *f);
+Res h_warehouse(Game *g, Frame *f);
+Res h_caravansery(Game *g, Frame *f);
+Res h_black_market(Game *g, Frame *f);
+Res h_tea_house(Game *g, Frame *f);
+Res h_market(Game *g, Frame *f);
+Res h_police(Game *g, Frame *f);
+Res h_palace(Game *g, Frame *f);
+Res h_mosque(Game *g, Frame *f);
+Res h_gemstone(Game *g, Frame *f);
+Res h_roasting(Game *g, Frame *f);
+Res h_guild_hall(Game *g, Frame *f);
+Res h_tavern(Game *g, Frame *f);
+Res h_tavern_barrier(Game *g, Frame *f);
+Res h_coffee_house(Game *g, Frame *f);
+Res h_caravan(Game *g, Frame *f);
+Res h_dice_resources(Game *g, Frame *f);
+Res h_exchange(Game *g, Frame *f);
+Res h_guild(Game *g, Frame *f);
+Res h_mosque_card(Game *g, Frame *f);

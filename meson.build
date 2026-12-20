@@ -73,4 +73,5 @@ test_engine = executable('test-engine',
   include_directories: inc,
   link_with: engine,
   dependencies: [glib, json])
-test('engine', test_engine, timeout: 300)
+test('engine', test_engine, timeout: 300,
+  env: ['G_TEST_SRCDIR=' + (meson.current_source_dir() / 'tests')])

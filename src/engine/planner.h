@@ -5,14 +5,11 @@
  * and random event: the "preference table".  It picks the decision that
  * starts the best line.
  *
- * Because the engine is a blocking state machine, positions cannot be
- * copied in the middle of a turn.  Instead a planning context holds the game
- * as it was when the turn began, seen through the bot's eyes (opponents'
- * hands and the decks are unknown cards), plus the choices and random
- * outcomes of the turn so far.  Every simulation replays that and then
- * follows one line of choices.  Past the decision point nothing random is
- * simulated: dice rolls and draws become events and unknown cards, valued by
- * their weights. */
+ * A planning context is the game at the decision being made, seen through
+ * the bot's eyes: opponents' hands and the decks are unknown cards.  Every
+ * simulation copies it and follows one line of choices.  Nothing random is
+ * simulated: dice rolls and draws become events and unknown cards, valued
+ * by their weights. */
 #pragma once
 
 #include "engine/game.h"
@@ -57,8 +54,8 @@ int planner_decide(Planner *pl, Game *ctx, int n);
 /* Simulations run so far, for statistics. */
 guint64 planner_simulations(Planner *pl);
 
-/* A planning context for the seat that is being asked right now (valid in
- * GameIO.choose).  Free it with game_free(). */
+/* A planning context for the seat that is being asked right now (it must
+ * be that seat's turn).  Free it with game_free(). */
 Game *game_planning_context(Game *game);
 /* The same, serialized: what the server sends to planning bots. */
 char *game_planning_json(Game *game);

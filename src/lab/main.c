@@ -23,7 +23,6 @@
 #include <math.h>
 #include <stdio.h>
 #include <errno.h>
-#include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -173,15 +172,12 @@ typedef struct {
   WheelBot *wb[GAME_MAX_PLAYERS];
   Stats st[GAME_MAX_PLAYERS];
   GRand *rng;
-  jmp_buf abort;
 } Table;
 
 static int
 lab_choose(Game *g, int seat, gpointer data)
 {
   Table *t = data;
-  if (game_turn_number(g) / t->n > MAX_ROUNDS)
-    longjmp(t->abort, 1);
   int n = game_prompt_n(g);
   Stats *st = &t->st[seat];
   st->decisions++;
@@ -212,8 +208,6 @@ lab_choose(Game *g, int seat, gpointer data)
   return choice;
 }
 
-static const GameIO lab_io = { .choose = lab_choose };
-
 /* Plays a game; fills t->st.  Returns FALSE if it hit the round limit. */
 static gboolean
 play(Table *t, guint32 seed)
@@ -228,12 +222,10 @@ play(Table *t, guint32 seed)
     t->wb[i] = t->spec[i]->wheel ? wheel_new(t->spec[i]->wheel - 1) : NULL;
   }
   GameOptions o = { TRUE, FALSE };
-  Game *volatile g = game_new(t->n, names, &o, seed, &lab_io, t);
-  gboolean finished = FALSE;
-  if (setjmp(t->abort) == 0) {
-    game_run(g);
-    finished = TRUE;
-  }
+  Game *g = game_new(t->n, names, &o, seed);
+  while (!game_is_over(g) && game_turn_number(g) / t->n <= MAX_ROUNDS)
+    game_choose(g, lab_choose(g, game_prompt_seat(g), t));
+  gboolean finished = game_is_over(g);
   if (routes) {
     const char *bots[GAME_MAX_PLAYERS];
     for (int i = 0; i < t->n; i++)

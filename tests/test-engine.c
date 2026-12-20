@@ -62,9 +62,9 @@ play(guint32 seed, int nplayers, gboolean random_only, GameOptions *opts)
 {
   static const char *const names[] = { "A", "B", "C", "D", "E" };
   Ctx c = { g_rand_new_with_seed(seed ^ 0x5eed), random_only, 0 };
-  Game *g = game_new(nplayers, names, opts, seed, &test_io, &c);
+  Game *g = game_new(nplayers, names, opts, seed);
   check_json(game_state_json(g, 0));
-  game_run(g);
+  game_run(g, &test_io, &c);
   g_assert_true(game_is_over(g));
   g_assert_cmpuint(game_winners(g), !=, 0);
   GString *err = g_string_new(NULL);
@@ -187,8 +187,8 @@ test_undo_games(void)
   for (guint32 seed = 2000; seed < 2040; seed++) {
     UndoCtx c = { g_rand_new_with_seed(seed), g_ptr_array_new_with_free_func(g_free), NULL, 0 };
     GameOptions o = { seed % 2, (seed / 2) % 2 };
-    Game *g = game_new(2 + seed % 4, names, &o, seed, &undo_io, &c);
-    game_run(g);
+    Game *g = game_new(2 + seed % 4, names, &o, seed);
+    game_run(g, &undo_io, &c);
     g_assert_true(game_is_over(g));
     g_assert_null(c.expect);
     undos += c.undos;
@@ -205,14 +205,13 @@ test_prompt_json(void)
 {
   static const char *const names[] = { "A", "B" };
   Ctx c = { g_rand_new_with_seed(7), FALSE, 0 };
-  Game *g = game_new(2, names, NULL, 7, &test_io, &c);
+  Game *g = game_new(2, names, NULL, 7);
   check_json(game_prompt_json(g));
   game_free(g);
   g_rand_free(c.rng);
 }
 
-/* Games between planning bots: the replay must always reach the real
- * prompt, so the planner should never have to give up. */
+/* Games between planning bots: the planner should never have to give up. */
 typedef struct {
   Planner *pl[GAME_MAX_PLAYERS];
   GRand *rng;
@@ -283,8 +282,8 @@ test_planner_games(void)
       c.pl[i] = planner_new(&w, &cfg, seed * 10 + i);
     }
     GameOptions o = { seed % 2, (seed / 2) % 2 };
-    Game *g = game_new(n, names, &o, seed, &plan_io, &c);
-    game_run(g);
+    Game *g = game_new(n, names, &o, seed);
+    game_run(g, &plan_io, &c);
     g_assert_true(game_is_over(g));
     turns += game_turn_number(g) / n;
     games++;
@@ -298,6 +297,157 @@ test_planner_games(void)
   g_test_message("planner games: %d, %d rounds on average, %d decisions, "
                  "%d fallbacks", games, turns / games, decisions, fallbacks);
   g_assert_cmpint(fallbacks, ==, 0);
+}
+
+/* ------------------------------------------------------------------ */
+/* Reference games: the same play gives exactly the same game as when they
+ * were recorded (tests/data/golden.txt): every state and prompt the players
+ * saw, and every choice of the bots and planners. */
+
+static guint32
+fnv(const char *s)
+{
+  guint32 h = 2166136261u;
+  for (; *s; s++) {
+    h ^= (guint8) *s;
+    h *= 16777619u;
+  }
+  return h;
+}
+
+typedef struct {
+  GRand *rng;
+  gboolean half_random;
+  Planner *pl[GAME_MAX_PLAYERS];
+  GString *sigs, *choices;
+  int n;
+} GoldCtx;
+
+static int
+gold_choose(Game *g, int seat, gpointer data)
+{
+  GoldCtx *r = data;
+  char *st = game_state_json(g, -1), *pr = game_prompt_json(g);
+  char *both = g_strconcat(st, "\n", pr, NULL);
+  g_string_append_printf(r->sigs, "%s%u", r->n ? "," : "", fnv(both));
+  g_free(st);
+  g_free(pr);
+  g_free(both);
+  int n = game_prompt_n(g), c;
+  if (r->pl[seat]) {
+    Game *ctx = game_planning_context(g);
+    c = planner_decide(r->pl[seat], ctx, n);
+    game_free(ctx);
+    if (c < 0)
+      c = 0;
+  } else if (r->half_random && g_rand_boolean(r->rng)) {
+    c = g_rand_int_range(r->rng, 0, n);
+  } else {
+    const char *kinds[256];
+    int values[256];
+    for (int i = 0; i < n; i++) {
+      kinds[i] = game_prompt_kind(g, i);
+      values[i] = game_prompt_value(g, i);
+    }
+    c = bot_choose(r->rng, n, kinds, values);
+  }
+  g_string_append_printf(r->choices, "%s%d", r->n ? "," : "", c);
+  r->n++;
+  return c;
+}
+
+static const GameIO gold_io = { .choose = gold_choose };
+
+static void
+test_golden_games(void)
+{
+  static const char *const names[] = { "Ana", "Bo", "Cy", "Di", "Ed" };
+  char *path = g_test_build_filename(G_TEST_DIST, "data", "golden.txt", NULL);
+  char *text;
+  g_assert_true(g_file_get_contents(path, &text, NULL, NULL));
+  char **lines = g_strsplit(text, "\n", -1);
+  int games = 0;
+  for (char **l = lines; *l; l++) {
+    if (!**l || **l == '#')
+      continue;
+    char kind[16];
+    int n, tp, sa, depth, ndec, turns, used;
+    guint32 seed, sighash, choicehash, winners;
+    g_assert_cmpint(sscanf(*l, "%15s %d %u %d %d %d %d %u %u %d %u%n", kind, &n, &seed, &tp, &sa,
+                           &depth, &ndec, &sighash, &choicehash, &turns, &winners, &used),
+                    ==, 11);
+    GoldCtx r = { g_rand_new_with_seed(seed * 7 + 1), seed >= 101 && depth == 0, { 0 },
+                  g_string_new(NULL), g_string_new(NULL), 0 };
+    if (depth > 0) {
+      Weights w;
+      weights_default(&w);
+      PlannerConfig cfg = { depth, 4, 300 };
+      for (int i = 0; i < n; i++)
+        r.pl[i] = planner_new(&w, &cfg, seed + 100 * i);
+    }
+    GameOptions o = { tp, sa };
+    Game *g = game_new(n, names, &o, seed);
+    game_run(g, &gold_io, &r);
+    if (r.n != ndec || fnv(r.choices->str) != choicehash || fnv(r.sigs->str) != sighash)
+      g_error("game %s %u: %d decisions, choices %s, positions %s", kind, seed, r.n,
+              fnv(r.choices->str) == choicehash ? "same" : "differ",
+              fnv(r.sigs->str) == sighash ? "same" : "differ");
+    g_assert_cmpint(game_turn_number(g), ==, turns);
+    g_assert_cmpuint(game_winners(g), ==, winners);
+    const char *rest = *l + used;
+    for (int s = -1; s < n; s++) {
+      char *st = game_state_json(g, s), *end;
+      guint32 want = strtoul(rest, &end, 10);
+      g_assert_true(end != rest);
+      rest = end;
+      g_assert_cmpuint(fnv(st), ==, want);
+      g_free(st);
+    }
+    games++;
+    game_free(g);
+    for (int i = 0; i < n; i++)
+      planner_free(r.pl[i]);
+    g_string_free(r.sigs, TRUE);
+    g_string_free(r.choices, TRUE);
+    g_rand_free(r.rng);
+  }
+  g_assert_cmpint(games, ==, 130);
+  g_strfreev(lines);
+  g_free(text);
+  g_free(path);
+}
+
+/* A game is its seed and its decisions: replaying them gives the same game,
+ * and so does stopping halfway, saving the decisions and going on. */
+static void
+test_replay(void)
+{
+  static const char *const names[] = { "A", "B", "C", "D", "E" };
+  for (guint32 seed = 3000; seed < 3020; seed++) {
+    int np = 2 + seed % 4;
+    GameOptions o = { seed % 2, (seed / 2) % 2 };
+    Ctx c = { g_rand_new_with_seed(seed), TRUE, 0 };
+    Game *g = game_new(np, names, &o, seed);
+    game_run(g, &test_io, &c);
+    int nd;
+    const GameDecision *d = game_decisions(g, &nd);
+    g_assert_cmpint(nd, ==, c.decisions);
+    Game *again = game_replay(np, names, &o, seed, d, nd);
+    g_assert_nonnull(again);
+    g_assert_true(game_is_over(again));
+    for (int s = -1; s < np; s++) {
+      char *a = game_state_json(g, s), *b = game_state_json(again, s);
+      g_assert_cmpstr(a, ==, b);
+      g_free(a);
+      g_free(b);
+    }
+    /* A wrong decision does not fit. */
+    GameDecision bad = { (d[0].seat + 1) % np, 0 };
+    g_assert_null(game_replay(np, names, &o, seed, &bad, 1));
+    game_free(again);
+    game_free(g);
+    g_rand_free(c.rng);
+  }
 }
 
 static void
@@ -326,6 +476,8 @@ main(int argc, char **argv)
   g_test_add_func("/engine/bot-games", test_bot_games);
   g_test_add_func("/engine/half-random-games", test_random_games);
   g_test_add_func("/engine/undo", test_undo_games);
+  g_test_add_func("/engine/golden", test_golden_games);
+  g_test_add_func("/engine/replay", test_replay);
   g_test_add_func("/planner/weights-file", test_weights_file);
   g_test_add_func("/planner/games", test_planner_games);
   return g_test_run();

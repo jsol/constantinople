@@ -176,143 +176,155 @@ ask_add(Game *g, OptId id, int a, int b, const char *fmt, ...)
   return o;
 }
 
+/* ------------------------------------------------------------------ */
+/* Procedures                                                           */
+
+const Handler proc_handlers[NPROC] = {
+  [P_GAME] = h_game,
+  [P_TURN] = h_turn,
+  [P_ARRIVE] = h_arrive,
+  [P_ASSISTANT_PHASE] = h_assistant_phase,
+  [P_MERCHANT_PHASE] = h_merchant_phase,
+  [P_ENCOUNTERS] = h_encounters,
+  [P_ENCOUNTER] = h_encounter,
+  [P_PAY_ENCOUNTER] = h_pay_encounter,
+  [P_END_WINDOW] = h_end_window,
+  [P_CHOOSE_GOOD] = h_choose_good,
+  [P_GOODS_CHOICE] = h_goods_choice,
+  [P_COUSIN_REWARD] = h_cousin_reward,
+  [P_RETURN_ASSISTANT] = h_return_assistant,
+  [P_FOUNTAIN_RETURN] = h_fountain_return,
+  [P_ROLL_DICE] = h_roll_dice,
+  [P_LOCATION] = h_location,
+  [P_WAINWRIGHT] = h_wainwright,
+  [P_WAREHOUSE] = h_warehouse,
+  [P_CARAVANSERY] = h_caravansery,
+  [P_BLACK_MARKET] = h_black_market,
+  [P_TEA_HOUSE] = h_tea_house,
+  [P_MARKET] = h_market,
+  [P_POLICE] = h_police,
+  [P_PALACE] = h_palace,
+  [P_MOSQUE] = h_mosque,
+  [P_GEMSTONE] = h_gemstone,
+  [P_ROASTING] = h_roasting,
+  [P_GUILD_HALL] = h_guild_hall,
+  [P_TAVERN] = h_tavern,
+  [P_TAVERN_BARRIER] = h_tavern_barrier,
+  [P_COFFEE_HOUSE] = h_coffee_house,
+  [P_CARAVAN] = h_caravan,
+  [P_DICE_RESOURCES] = h_dice_resources,
+  [P_EXCHANGE] = h_exchange,
+  [P_GUILD] = h_guild,
+  [P_MOSQUE_CARD] = h_mosque_card,
+};
+
+Frame *
+call(Game *g, Frame *f, int next, Proc proc, int pi)
+{
+  if (f)
+    f->step = next;
+  if (g->depth >= MAX_FRAMES)
+    g_error("procedure stack overflow");
+  Frame *c = &g->stack[g->depth++];
+  memset(c, 0, sizeof *c);
+  c->proc = proc;
+  c->pi = pi;
+  return c;
+}
+
 gboolean
-game_can_undo(Game *g)
+answered(Game *g)
 {
-  return !g->sim && g->undo_jb && g->turn_choices && g->nopts > 0 &&
-         g->prompt_seat == g->current && g->turn_choices->len > g->undo_floor;
-}
-
-/* Puts the game back as it was when the turn began, keeping what lives
- * outside a turn (log, history, io) and the prompt counter, which must keep
- * rising so that answers to old prompts are never taken for new ones. */
-static void
-restore_turn_start(Game *g)
-{
-  Game *c = game_clone(g->turn_start);
-  for (int i = 0; i < g->n; i++) {
-    g_array_unref(g->p[i].caravan);
-    g_array_unref(g->p[i].guild);
-  }
-  g_array_unref(g->cdeck);
-  g_array_unref(g->cdisc);
-  g_array_unref(g->gdeck);
-  g_array_unref(g->gdisc);
-  if (g->rng)
-    g_rand_free(g->rng);
-  g_free(g->o);
-  g_clear_pointer(&g->rand_script, g_array_unref);
-  g_clear_pointer(&g->choice_script, g_array_unref);
-
-  Game keep = *g;
-  *g = *c;
-  g_free(c);
-  g->io = keep.io;
-  g->io_data = keep.io_data;
-  g->log = keep.log;
-  g->log_seq = keep.log_seq;
-  g->history = keep.history;
-  g->turn_start = keep.turn_start;
-  g->turn_choices = keep.turn_choices;
-  g->turn_random = keep.turn_random;
-  g->undo_jb = keep.undo_jb;
-  g->replay = keep.replay;
-  g->replay_pos = keep.replay_pos;
-  g->turn_log_len = keep.turn_log_len;
-  g->prompt_id = keep.prompt_id;
-}
-
-/* Takes back the last choice: the turn starts over and the choices before
- * it are replayed (the dice and cards come out the same, as the random
- * generator is restored too), then the prompt is asked again. */
-static G_NORETURN void
-undo_last(Game *g)
-{
-  GArray *replay = g_array_new(FALSE, FALSE, sizeof(int));
-  g_array_append_vals(replay, g->turn_choices->data, g->turn_choices->len - 1);
-  const char *name = g->p[g->current].name;
-  g_ptr_array_set_size(g->log, MIN(g->turn_log_len, g->log->len));
-  g->log_seq++; /* the log changed: clients redraw it */
-  g_debug("%s takes back a choice (%u kept).", name, replay->len);
-  restore_turn_start(g);
-  g_clear_pointer(&g->replay, g_array_unref);
-  g->replay = replay;
-  g->replay_pos = 0;
-  longjmp(*g->undo_jb, 1);
+  return g->answer >= 0;
 }
 
 Opt
-ask(Game *g)
+answer(Game *g)
 {
-  g_assert(g->nopts > 0);
-  int i = 0;
-  if (g->nopts > 1) {
-    g->prompt_id++;
-    if (g->replay && g->replay_pos < g->replay->len) {
-      i = g_array_index(g->replay, int, g->replay_pos++);
-    } else {
-      g_clear_pointer(&g->replay, g_array_unref);
-      for (;;) {
-        i = g->io->choose(g, g->prompt_seat, g->io_data);
-        if (i != GAME_CHOICE_UNDO)
-          break;
-        if (game_can_undo(g))
-          undo_last(g);
-        g_warning("choose() asked to undo where it cannot");
+  Opt o = g->o[g->answer];
+  g->answer = -1;
+  return o;
+}
+
+Res
+done(Game *g, int ret)
+{
+  g->ret = ret;
+  return DONE;
+}
+
+void
+game_resume(Game *g)
+{
+  g->waiting = FALSE;
+  while (g->depth > 0) {
+    Frame *f = &g->stack[g->depth - 1];
+    switch (proc_handlers[f->proc](g, f)) {
+    case RUN:
+      break;
+    case DONE:
+      g->depth--;
+      break;
+    case STOP:
+      return;
+    case ASK:
+      g_assert(g->nopts > 0);
+      if (g->nopts == 1) {
+        g->answer = 0; /* nothing to decide */
+        break;
       }
-    }
-    if (i < 0 || i >= g->nopts) {
-      g_warning("choose() returned %d for %d options", i, g->nopts);
-      i = 0;
-    }
-    if (!g->sim && g->turn_choices) {
-      g_array_append_val(g->turn_choices, i);
-      if (g->prompt_seat != g->current)
-        g->undo_floor = g->turn_choices->len; /* not this player's to undo */
+      g->prompt_id++;
+      g->waiting = TRUE;
+      return;
     }
   }
-  return g->o[i];
+}
+
+gboolean
+rebuild_prompt(Game *g)
+{
+  if (!g->waiting || g->depth == 0)
+    return FALSE;
+  Frame *f = &g->stack[g->depth - 1];
+  Frame keep = *f;
+  g->answer = -1;
+  Res r = proc_handlers[f->proc](g, f);
+  if (r != ASK || g->nopts < 2 || memcmp(&keep, f, sizeof keep) != 0) {
+    g->waiting = FALSE;
+    return FALSE;
+  }
+  return TRUE;
 }
 
 /* ------------------------------------------------------------------ */
-/* Small helpers                                                        */
+/* Randomness                                                           */
 
+/* Something random came up in a real game: the choices so far stand. */
 void
-record_random(Game *g, int v)
+record_random(Game *g)
 {
-  if (!g->sim && g->turn_random) {
-    g_array_append_val(g->turn_random, v);
-    /* Something new came to light: the choices so far stand. */
-    if (g->turn_choices)
-      g->undo_floor = g->turn_choices->len;
-  }
-}
-
-int
-replay_random(Game *g)
-{
-  if (g->rand_script && g->rand_pos < g->rand_script->len)
-    return g_array_index(g->rand_script, int, g->rand_pos++);
-  return -1;
+  if (g->sim)
+    return;
+  g->turn_random++;
+  if (g->turn_choices)
+    g->undo_floor = g->turn_choices->len;
 }
 
 gboolean
 fogged(Game *g)
 {
-  return g->sim && g->fog;
+  return g->sim;
 }
 
-/* Every die roll goes through here, so that a planning simulation can replay
- * the rolls already seen this turn. */
+/* Every die roll goes through here.  A simulation knows no dice: callers
+ * turn rolls into events before they get here. */
 int
 die(Game *g)
 {
-  if (g->sim) {
-    int v = g->fog ? -1 : replay_random(g);
-    return v >= 1 && v <= 6 ? v : 4;
-  }
+  if (g->sim)
+    return 4;
   int v = g_rand_int_range(g->rng, 1, 7);
-  record_random(g, v);
+  record_random(g);
   return v;
 }
 
@@ -321,6 +333,9 @@ roll_plain(Game *g)
 {
   return die(g) + die(g);
 }
+
+/* ------------------------------------------------------------------ */
+/* Small helpers                                                        */
 
 int
 cap(const Player *p)
@@ -345,6 +360,8 @@ gain_good(Game *g, int pi, int good, int n)
     gain_coffee(g, pi, n);
     return;
   }
+  if (good < 0)
+    return;
   int got = MIN(n, cap(p) - p->goods[good]);
   if (got <= 0)
     return;
@@ -376,40 +393,6 @@ gain_ruby(Game *g, int pi, int loc, const char *how)
   if (pi == g->cur.seat && g->cur.nrubies < GAME_TURN_MAX_RUBIES)
     g->cur.ruby_loc[g->cur.nrubies++] = loc;
   glog(g, "%s takes a ruby %s (now %d).", p->name, how, p->rubies);
-}
-
-/* Lets the player pick a good to gain: only goods below the limit.
- * Returns -1 when nothing can be gained. */
-int
-choose_good(Game *g, int pi, const char *why, gboolean with_coffee,
-            gboolean only_gainable)
-{
-  Player *p = &g->p[pi];
-  ask_begin(g, pi, "%s", why);
-  for (int k = 0; k < NGOODS; k++) {
-    if (only_gainable ? p->goods[k] < cap(p) : p->goods[k] > 0) {
-      Opt *o = ask_add(g, O_GOOD, k, 0, "%s", good_names[k]);
-      o->value = k == BLUE ? 3 : 2;
-    }
-  }
-  if (with_coffee && (only_gainable ? p->coffee < RESOURCE_MAX : p->coffee > 0))
-    ask_add(g, O_GOOD, COFFEE, 0, "coffee")->value = 2;
-  if (g->nopts == 0)
-    return -1;
-  return ask(g).a;
-}
-
-void
-gain_goods_choice(Game *g, int pi, int n, const char *why)
-{
-  for (int i = 0; i < n; i++) {
-    char q[160];
-    g_snprintf(q, sizeof q, "%s (%d of %d)", why, i + 1, n);
-    int k = choose_good(g, pi, q, FALSE, TRUE);
-    if (k < 0)
-      return;
-    gain_good(g, pi, k, 1);
-  }
 }
 
 int
@@ -447,8 +430,7 @@ shuffle(Game *g, GArray *a)
   }
 }
 
-/* Draws the top card.  In a simulation the card drawn is the one recorded in
- * the real game while replaying, and unknown after the decision point. */
+/* Draws the top card.  In a simulation the card drawn is unknown. */
 static int
 pop_card(Game *g, GArray *deck, GArray *disc, int unknown)
 {
@@ -467,11 +449,9 @@ pop_card(Game *g, GArray *deck, GArray *disc, int unknown)
     return -1;
   int c = g_array_index(deck, int, deck->len - 1);
   g_array_set_size(deck, deck->len - 1);
-  if (g->sim) {
-    int r = g->fog ? -1 : replay_random(g);
-    return r >= 0 && r <= unknown ? r : unknown;
-  }
-  record_random(g, c);
+  if (g->sim)
+    return unknown;
+  record_random(g);
   return c;
 }
 
@@ -508,16 +488,88 @@ send_cousin_home(Game *g, int pi)
 }
 
 void
-cousin_reward(Game *g, int pi)
+discard_caravan(Game *g, int pi, int type)
 {
-  ask_begin(g, pi, "Reward for sending a cousin back");
-  if (g->cdeck->len + g->cdisc->len > 0)
-    ask_add(g, O_REWARD, 0, 0, "Draw a Caravansery card")->value = 3;
-  ask_add(g, O_REWARD, 1, 0, "Take 3 coins")->value = 3;
-  if (ask(g).a == 0)
-    draw_caravan(g, pi);
+  remove_card(g->p[pi].caravan, type);
+  g_array_append_val(g->cdisc, type);
+  glog(g, "%s plays \"%s\".", g->p[pi].name, caravan_names[type]);
+}
+
+/* ------------------------------------------------------------------ */
+/* Choosing goods                                                       */
+
+Frame *
+call_choose_good(Game *g, Frame *f, int next, int pi, const char *why,
+                 gboolean with_coffee, gboolean only_gainable)
+{
+  Frame *c = call(g, f, next, P_CHOOSE_GOOD, pi);
+  c->a = with_coffee;
+  c->b = only_gainable;
+  g_strlcpy(c->text, why, sizeof c->text);
+  return c;
+}
+
+/* Lets the player pick a good: only goods below the limit (b), or only
+ * goods in hand.  Returns -1 when nothing can be chosen. */
+Res
+h_choose_good(Game *g, Frame *f)
+{
+  Player *p = &g->p[f->pi];
+  if (!answered(g)) {
+    ask_begin(g, f->pi, "%s", f->text);
+    for (int k = 0; k < NGOODS; k++) {
+      if (f->b ? p->goods[k] < cap(p) : p->goods[k] > 0) {
+        Opt *o = ask_add(g, O_GOOD, k, 0, "%s", good_names[k]);
+        o->value = k == BLUE ? 3 : 2;
+      }
+    }
+    if (f->a && (f->b ? p->coffee < RESOURCE_MAX : p->coffee > 0))
+      ask_add(g, O_GOOD, COFFEE, 0, "coffee")->value = 2;
+    if (g->nopts == 0)
+      return done(g, -1);
+    return ASK;
+  }
+  return done(g, answer(g).a);
+}
+
+/* n goods of the player's choice, one at a time. */
+Res
+h_goods_choice(Game *g, Frame *f)
+{
+  switch (f->step) {
+  case 0: {
+    if (f->i >= f->n)
+      return done(g, 0);
+    char q[160];
+    g_snprintf(q, sizeof q, "%s (%d of %d)", f->text, f->i + 1, f->n);
+    call_choose_good(g, f, 1, f->pi, q, FALSE, TRUE);
+    return RUN;
+  }
+  default:
+    if (g->ret < 0)
+      return done(g, 0);
+    gain_good(g, f->pi, g->ret, 1);
+    f->i++;
+    f->step = 0;
+    return RUN;
+  }
+}
+
+Res
+h_cousin_reward(Game *g, Frame *f)
+{
+  if (!answered(g)) {
+    ask_begin(g, f->pi, "Reward for sending a cousin back");
+    if (g->cdeck->len + g->cdisc->len > 0)
+      ask_add(g, O_REWARD, 0, 0, "Draw a Caravansery card")->value = 3;
+    ask_add(g, O_REWARD, 1, 0, "Take 3 coins")->value = 3;
+    return ASK;
+  }
+  if (answer(g).a == 0)
+    draw_caravan(g, f->pi);
   else
-    gain_coins(g, pi, 3);
+    gain_coins(g, f->pi, 3);
+  return done(g, 0);
 }
 
 /* ------------------------------------------------------------------ */
@@ -556,14 +608,19 @@ add_assistant_options(Game *g, int pi)
   }
 }
 
-void
-return_assistant_choice(Game *g, int pi, const char *why)
+/* text: the question. */
+Res
+h_return_assistant(Game *g, Frame *f)
 {
-  ask_begin(g, pi, "%s", why);
-  add_assistant_options(g, pi);
-  if (g->nopts == 0)
-    return;
-  return_assistant(g, pi, ask(g).a);
+  if (!answered(g)) {
+    ask_begin(g, f->pi, "%s", f->text);
+    add_assistant_options(g, f->pi);
+    if (g->nopts == 0)
+      return done(g, 0);
+    return ASK;
+  }
+  return_assistant(g, f->pi, answer(g).a);
+  return done(g, 0);
 }
 
 void
@@ -579,94 +636,111 @@ add_assistant(Game *g, int pi)
   glog(g, "%s gains an extra assistant.", g->p[pi].name);
 }
 
-void
-fountain_return(Game *g, int pi)
+Res
+h_fountain_return(Game *g, Frame *f)
 {
-  for (;;) {
+  int pi = f->pi;
+  if (!answered(g)) {
     int n = exclusive_on_board(g, pi);
     if (n == 0)
-      return;
+      return done(g, 0);
     ask_begin(g, pi, "Return assistants to your merchant");
     if (n > 1)
       ask_add(g, O_RETURN_ALL, 0, 0, "Return all %d assistants", n)->value = 6;
     add_assistant_options(g, pi);
     ask_add(g, O_DONE, 0, 0, "Done");
-    Opt o = ask(g);
-    if (o.id == O_DONE)
-      return;
-    if (o.id == O_RETURN_ALL) {
-      for (int i = 0; i < g->nasst; i++)
-        if (g->asst[i].owner == pi && g->asst[i].exclusive &&
-            g->asst[i].loc > 0)
-          return_assistant(g, pi, i);
-      return;
-    }
-    return_assistant(g, pi, o.a);
+    return ASK;
   }
+  Opt o = answer(g);
+  if (o.id == O_DONE)
+    return done(g, 0);
+  if (o.id == O_RETURN_ALL) {
+    for (int i = 0; i < g->nasst; i++)
+      if (g->asst[i].owner == pi && g->asst[i].exclusive && g->asst[i].loc > 0)
+        return_assistant(g, pi, i);
+    return done(g, 0);
+  }
+  return_assistant(g, pi, o.a);
+  return RUN; /* ask again */
 }
 
 /* ------------------------------------------------------------------ */
 /* Dice                                                                 */
 
-int
-roll_dice(Game *g, int pi, gboolean red_ok, const char *what, int out[2])
+Frame *
+call_roll_dice(Game *g, Frame *f, int next, int pi, gboolean red_ok, const char *what)
 {
-  Player *p = &g->p[pi];
-  int d[2] = { die(g), die(g) };
-  gboolean red_used = FALSE;
-  glog(g, "%s rolls %d + %d for the %s.", p->name, d[0], d[1], what);
-  for (;;) {
-    int sum = d[0] + d[1];
-    ask_begin(g, pi, "%s: you rolled %d + %d = %d", what, d[0], d[1], sum);
+  Frame *c = call(g, f, next, P_ROLL_DICE, pi);
+  c->a = red_ok;
+  g_strlcpy(c->text, what, sizeof c->text);
+  return c;
+}
+
+/* a: red tile allowed, text: what the roll is for.  Locals: c, d the dice,
+ * i the red tile used.  Returns the sum; the dice are left in roll_d. */
+Res
+h_roll_dice(Game *g, Frame *f)
+{
+  Player *p = &g->p[f->pi];
+  if (f->step == 0) {
+    f->c = die(g);
+    f->d = die(g);
+    f->i = FALSE;
+    glog(g, "%s rolls %d + %d for the %s.", p->name, f->c, f->d, f->text);
+    f->step = 1;
+    return RUN;
+  }
+  int d[2] = { f->c, f->d }, sum = f->c + f->d;
+  if (!answered(g)) {
+    ask_begin(g, f->pi, "%s: you rolled %d + %d = %d", f->text, d[0], d[1], sum);
     ask_add(g, O_DICE_ACCEPT, 0, 0, "Keep %d", sum)->value = 5;
-    if (red_ok && (p->tiles & TILE(RED)) && !red_used) {
+    if (f->a && (p->tiles & TILE(RED)) && !f->i) {
       for (int k = 0; k < 2; k++)
         if (d[k] != 4)
           ask_add(g, O_DICE_MOD, k == 0 ? DM_RED4_0 : DM_RED4_1, 0,
-                  "Red tile: turn the %d into a 4 (total %d)", d[k],
-                  sum - d[k] + 4)
+                  "Red tile: turn the %d into a 4 (total %d)", d[k], sum - d[k] + 4)
             ->value = 5 + (4 - d[k]) * 2;
-      ask_add(g, O_DICE_MOD, DM_REROLL, 0, "Red tile: reroll both dice")
-        ->value = sum < 7 ? 6 : 1;
+      ask_add(g, O_DICE_MOD, DM_REROLL, 0, "Red tile: reroll both dice")->value =
+        sum < 7 ? 6 : 1;
     }
     if (has_card(p->caravan, C_DIE_SIX)) {
       for (int k = 0; k < 2; k++)
         if (d[k] != 6)
           ask_add(g, O_DICE_MOD, k == 0 ? DM_SIX_0 : DM_SIX_1, 0,
-                  "Card: turn the %d into a 6 (total %d)", d[k],
-                  sum - d[k] + 6)
+                  "Card: turn the %d into a 6 (total %d)", d[k], sum - d[k] + 6)
             ->value = 3 + (6 - d[k]);
     }
-    Opt o = ask(g);
-    if (o.id == O_DICE_ACCEPT) {
-      if (out) {
-        out[0] = d[0];
-        out[1] = d[1];
-      }
-      return sum;
-    }
-    switch (o.a) {
-    case DM_RED4_0:
-    case DM_RED4_1:
-      d[o.a == DM_RED4_0 ? 0 : 1] = 4;
-      red_used = TRUE;
-      glog(g, "%s uses the red tile: the dice are now %d + %d.", p->name,
-           d[0], d[1]);
-      break;
-    case DM_REROLL:
-      d[0] = die(g);
-      d[1] = die(g);
-      red_used = TRUE;
-      glog(g, "%s uses the red tile to reroll: %d + %d.", p->name, d[0], d[1]);
-      break;
-    case DM_SIX_0:
-    case DM_SIX_1:
-      d[o.a == DM_SIX_0 ? 0 : 1] = 6;
-      discard_caravan(g, pi, C_DIE_SIX);
-      glog(g, "The dice are now %d + %d.", d[0], d[1]);
-      break;
-    }
+    return ASK;
   }
+  Opt o = answer(g);
+  if (o.id == O_DICE_ACCEPT) {
+    g->roll_d[0] = d[0];
+    g->roll_d[1] = d[1];
+    return done(g, sum);
+  }
+  switch (o.a) {
+  case DM_RED4_0:
+  case DM_RED4_1:
+    d[o.a == DM_RED4_0 ? 0 : 1] = 4;
+    f->i = TRUE;
+    glog(g, "%s uses the red tile: the dice are now %d + %d.", p->name, d[0], d[1]);
+    break;
+  case DM_REROLL:
+    d[0] = die(g);
+    d[1] = die(g);
+    f->i = TRUE;
+    glog(g, "%s uses the red tile to reroll: %d + %d.", p->name, d[0], d[1]);
+    break;
+  case DM_SIX_0:
+  case DM_SIX_1:
+    d[o.a == DM_SIX_0 ? 0 : 1] = 6;
+    discard_caravan(g, f->pi, C_DIE_SIX);
+    glog(g, "The dice are now %d + %d.", d[0], d[1]);
+    break;
+  }
+  f->c = d[0];
+  f->d = d[1];
+  return RUN; /* ask again */
 }
 
 /* ------------------------------------------------------------------ */
@@ -692,8 +766,7 @@ blocked(Game *g, int pi, int ca, int cb)
 {
   for (int i = 0; i < g->nbar; i++) {
     Barrier *b = &g->bar[i];
-    if (((b->ca == ca && b->cb == cb) || (b->ca == cb && b->cb == ca)) &&
-        b->owner != pi)
+    if (((b->ca == ca && b->cb == cb) || (b->ca == cb && b->cb == ca)) && b->owner != pi)
       return TRUE;
   }
   return FALSE;
@@ -756,8 +829,7 @@ move_value(Game *g, int pi, int loc)
 static void
 add_move(Game *g, int pi, int loc, int how, const char *suffix)
 {
-  Opt *o = ask_add(g, O_MOVE, loc, how, "Move to the %s (%d)%s",
-                   loc_names[loc], loc, suffix);
+  Opt *o = ask_add(g, O_MOVE, loc, how, "Move to the %s (%d)%s", loc_names[loc], loc, suffix);
   o->loc = loc;
   o->value = how == MV_NORMAL || how == MV_STRAIGHT ? move_value(g, pi, loc) : 0;
 }
@@ -802,14 +874,6 @@ add_move_options(Game *g, int pi)
   }
 }
 
-void
-discard_caravan(Game *g, int pi, int type)
-{
-  remove_card(g->p[pi].caravan, type);
-  g_array_append_val(g->cdisc, type);
-  glog(g, "%s plays \"%s\".", g->p[pi].name, caravan_names[type]);
-}
-
 static void
 do_move(Game *g, int pi, int loc, int how)
 {
@@ -846,72 +910,80 @@ add_anytime(Game *g, int pi)
   }
   if ((p->tiles & TILE(YELLOW)) && !g->yellow_used && p->coins >= 2 &&
       exclusive_on_board(g, pi) > 0)
-    ask_add(g, O_YELLOW_TILE, 0, 0,
-            "Yellow tile: pay 2 coins to return an assistant")
+    ask_add(g, O_YELLOW_TILE, 0, 0, "Yellow tile: pay 2 coins to return an assistant")
       ->value = 1;
 }
 
-static void
-handle_anytime(Game *g, int pi, const Opt *o)
+/* Carries out an "any time" option; f goes on at step next afterwards. */
+static Res
+anytime(Game *g, Frame *f, int next, Opt o)
 {
-  if (o->id == O_CARD) {
-    play_caravan(g, pi, o->a);
-  } else if (o->id == O_YELLOW_TILE) {
-    g->p[pi].coins -= 2;
-    g->yellow_used = TRUE;
-    glog(g, "%s pays 2 coins to use the yellow tile.", g->p[pi].name);
-    return_assistant_choice(g, pi, "Which assistant returns to your merchant?");
-  } else {
-    g_error("unexpected option %d", o->id);
+  if (o.id == O_CARD) {
+    call(g, f, next, P_CARAVAN, f->pi)->a = o.a;
+    return RUN;
   }
+  if (o.id != O_YELLOW_TILE)
+    g_error("unexpected option %d", o.id);
+  g->p[f->pi].coins -= 2;
+  g->yellow_used = TRUE;
+  glog(g, "%s pays 2 coins to use the yellow tile.", g->p[f->pi].name);
+  Frame *c = call(g, f, next, P_RETURN_ASSISTANT, f->pi);
+  g_strlcpy(c->text, "Which assistant returns to your merchant?", sizeof c->text);
+  return RUN;
 }
 
 /* ------------------------------------------------------------------ */
 /* A turn                                                               */
 
-static gboolean
-assistant_phase(Game *g, int pi, int loc)
+/* a: location.  Returns TRUE when the action may be carried out. */
+Res
+h_assistant_phase(Game *g, Frame *f)
 {
+  int pi = f->pi, loc = f->a;
   Player *p = &g->p[pi];
-  if (loc == L_FOUNTAIN)
-    return TRUE;
-  for (int i = 0; i < g->nasst; i++) {
-    Assistant *a = &g->asst[i];
-    if (a->owner == pi && a->exclusive && a->loc == loc) {
-      a->loc = 0;
-      a->holder = pi;
-      glog(g, "%s picks up their assistant.", p->name);
-      return TRUE;
+  if (f->step == 0) {
+    if (loc == L_FOUNTAIN)
+      return done(g, TRUE);
+    for (int i = 0; i < g->nasst; i++) {
+      Assistant *a = &g->asst[i];
+      if (a->owner == pi && a->exclusive && a->loc == loc) {
+        a->loc = 0;
+        a->holder = pi;
+        glog(g, "%s picks up their assistant.", p->name);
+        return done(g, TRUE);
+      }
     }
+    f->step = 1;
+    return RUN;
   }
-  int held_excl = -1, held_shared = -1, shared_here = -1;
-  for (int i = 0; i < g->nasst; i++) {
-    Assistant *a = &g->asst[i];
-    if (a->loc == 0 && a->holder == pi) {
-      if (a->exclusive)
-        held_excl = i;
-      else
-        held_shared = i;
+  if (!answered(g)) {
+    int held_excl = -1, held_shared = -1, shared_here = -1;
+    for (int i = 0; i < g->nasst; i++) {
+      Assistant *a = &g->asst[i];
+      if (a->loc == 0 && a->holder == pi) {
+        if (a->exclusive)
+          held_excl = i;
+        else
+          held_shared = i;
+      }
+      if (a->loc == loc && !a->exclusive)
+        shared_here = i;
     }
-    if (a->loc == loc && !a->exclusive)
-      shared_here = i;
+    ask_begin(g, pi, "Leave an assistant at the %s to carry out its action?", loc_names[loc]);
+    if (held_excl >= 0)
+      ask_add(g, O_DROP, held_excl, 0, "Leave an assistant here")->value = 5;
+    if (held_shared >= 0)
+      ask_add(g, O_DROP, held_shared, 0, "Leave the shared assistant here")->value = 4;
+    if (shared_here >= 0)
+      ask_add(g, O_PICKUP, shared_here, 0, "Pick up the shared assistant here")->value = 6;
+    ask_add(g, O_END_TURN, 0, 0, "End the turn without an action");
+    if (g->nopts == 1) {
+      glog(g, "%s has no assistant to leave; no action.", p->name);
+      return done(g, FALSE);
+    }
+    return ASK;
   }
-  ask_begin(g, pi, "Leave an assistant at the %s to carry out its action?",
-            loc_names[loc]);
-  if (held_excl >= 0)
-    ask_add(g, O_DROP, held_excl, 0, "Leave an assistant here")->value = 5;
-  if (held_shared >= 0)
-    ask_add(g, O_DROP, held_shared, 0, "Leave the shared assistant here")
-      ->value = 4;
-  if (shared_here >= 0)
-    ask_add(g, O_PICKUP, shared_here, 0, "Pick up the shared assistant here")
-      ->value = 6;
-  ask_add(g, O_END_TURN, 0, 0, "End the turn without an action");
-  if (g->nopts == 1) {
-    glog(g, "%s has no assistant to leave; no action.", p->name);
-    return FALSE;
-  }
-  Opt o = ask(g);
+  Opt o = answer(g);
   Assistant *a = &g->asst[o.a];
   switch (o.id) {
   case O_DROP:
@@ -919,46 +991,48 @@ assistant_phase(Game *g, int pi, int loc)
     a->holder = -1;
     if (g->opts.shared_assistant && !p->placed_any && a->exclusive) {
       a->exclusive = FALSE;
-      glog(g, "%s leaves their shared assistant at the %s.", p->name,
-           loc_names[loc]);
+      glog(g, "%s leaves their shared assistant at the %s.", p->name, loc_names[loc]);
     } else {
       glog(g, "%s leaves an assistant at the %s.", p->name, loc_names[loc]);
     }
     p->placed_any = TRUE;
-    return TRUE;
+    return done(g, TRUE);
   case O_PICKUP:
     a->loc = 0;
     a->holder = pi;
     glog(g, "%s picks up the shared assistant.", p->name);
-    return TRUE;
+    return done(g, TRUE);
   default:
     glog(g, "%s does not carry out an action.", p->name);
-    return FALSE;
+    return done(g, FALSE);
   }
 }
 
-static gboolean
-merchant_phase(Game *g, int pi, int loc)
+/* a: location.  Returns TRUE when the action may be carried out. */
+Res
+h_merchant_phase(Game *g, Frame *f)
 {
+  int pi = f->pi, loc = f->a;
   Player *p = &g->p[pi];
-  int others = 0;
-  if (loc == L_FOUNTAIN)
-    return TRUE; /* the Fountain is free: no payment to other merchants */
-  for (int j = 0; j < g->n; j++)
-    if (j != pi && g->p[j].merchant == loc)
-      others++;
-  if (others == 0)
-    return TRUE;
-  int cost = 2 * others;
-  ask_begin(g, pi, "Other merchants are at the %s: pay them to act?",
-            loc_names[loc]);
-  if (p->coins >= cost)
-    ask_add(g, O_PAY, 0, 0, "Pay 2 coins to each other merchant (%d)", cost)
-      ->value = 4;
-  ask_add(g, O_END_TURN, 0, 0, "End the turn without an action");
-  if (ask(g).id != O_PAY) {
+  if (!answered(g)) {
+    if (loc == L_FOUNTAIN)
+      return done(g, TRUE); /* the Fountain is free: no payment to other merchants */
+    int others = 0;
+    for (int j = 0; j < g->n; j++)
+      if (j != pi && g->p[j].merchant == loc)
+        others++;
+    if (others == 0)
+      return done(g, TRUE);
+    int cost = 2 * others;
+    ask_begin(g, pi, "Other merchants are at the %s: pay them to act?", loc_names[loc]);
+    if (p->coins >= cost)
+      ask_add(g, O_PAY, 0, 0, "Pay 2 coins to each other merchant (%d)", cost)->value = 4;
+    ask_add(g, O_END_TURN, 0, 0, "End the turn without an action");
+    return ASK;
+  }
+  if (answer(g).id != O_PAY) {
     glog(g, "%s does not pay the other merchants; no action.", p->name);
-    return FALSE;
+    return done(g, FALSE);
   }
   for (int j = 0; j < g->n; j++) {
     if (j != pi && g->p[j].merchant == loc) {
@@ -967,35 +1041,39 @@ merchant_phase(Game *g, int pi, int loc)
       glog(g, "%s pays 2 coins to %s.", p->name, g->p[j].name);
     }
   }
-  return TRUE;
+  return done(g, TRUE);
 }
 
-static void
-pay_encounter(Game *g, int pi, gboolean coins_or_card)
+/* a: TRUE for "2 coins or a card", FALSE for "2 coins or a good". */
+Res
+h_pay_encounter(Game *g, Frame *f)
 {
-  Player *p = &g->p[pi];
-  if (p->tiles & T_ENCOUNTER) {
-    glog(g, "%s's encounter tile makes it free.", p->name);
-    return;
-  }
-  ask_begin(g, pi, "Pay for the encounter");
-  if (p->coins >= 2)
-    ask_add(g, O_PAY_COINS, 0, 0, "Pay 2 coins")->value = 2;
-  if (coins_or_card) {
-    guint seen = 0;
-    for (guint i = 0; i < p->caravan->len; i++) {
-      int t = g_array_index(p->caravan, int, i);
-      if (!(seen & (1u << t))) {
-        seen |= 1u << t;
-        ask_add(g, O_DISCARD, t, 0, "Discard \"%s\"", caravan_names[t]);
-      }
+  Player *p = &g->p[f->pi];
+  if (!answered(g)) {
+    if (p->tiles & T_ENCOUNTER) {
+      glog(g, "%s's encounter tile makes it free.", p->name);
+      return done(g, 0);
     }
-  } else {
-    for (int k = 0; k < NGOODS; k++)
-      if (p->goods[k] > 0)
-        ask_add(g, O_PAY_GOOD, k, 0, "Pay 1 %s", good_names[k]);
+    ask_begin(g, f->pi, "Pay for the encounter");
+    if (p->coins >= 2)
+      ask_add(g, O_PAY_COINS, 0, 0, "Pay 2 coins")->value = 2;
+    if (f->a) {
+      guint seen = 0;
+      for (guint i = 0; i < p->caravan->len; i++) {
+        int t = g_array_index(p->caravan, int, i);
+        if (!(seen & (1u << t))) {
+          seen |= 1u << t;
+          ask_add(g, O_DISCARD, t, 0, "Discard \"%s\"", caravan_names[t]);
+        }
+      }
+    } else {
+      for (int k = 0; k < NGOODS; k++)
+        if (p->goods[k] > 0)
+          ask_add(g, O_PAY_GOOD, k, 0, "Pay 1 %s", good_names[k]);
+    }
+    return ASK;
   }
-  Opt o = ask(g);
+  Opt o = answer(g);
   if (o.id == O_PAY_COINS) {
     p->coins -= 2;
     glog(g, "%s pays 2 coins.", p->name);
@@ -1007,188 +1085,332 @@ pay_encounter(Game *g, int pi, gboolean coins_or_card)
     p->goods[o.a]--;
     glog(g, "%s pays 1 %s.", p->name, good_names[o.a]);
   }
+  return done(g, 0);
 }
 
-static void
-encounter(Game *g, int pi, int e)
+/* a: the encounter. */
+Res
+h_encounter(Game *g, Frame *f)
 {
+  int pi = f->pi, e = f->a;
   Player *p = &g->p[pi];
-  gboolean free = (p->tiles & T_ENCOUNTER) != 0;
-  gboolean can_gain = FALSE;
-  for (int k = 0; k < NGOODS; k++)
-    if (p->goods[k] < cap(p))
-      can_gain = TRUE;
-
-  ask_begin(g, pi, "The %s is here", enc_names[e]);
-  switch (e) {
-  case E_GOVERNOR:
-    if (g->cdeck->len + g->cdisc->len > 0)
-      ask_add(g, O_USE, 0, 0, "Governor: draw a Caravansery card%s",
-              free ? "" : ", then pay 2 coins or discard a card")
-        ->value = 3;
-    break;
-  case E_SMUGGLER:
-    if (can_gain)
-      ask_add(g, O_USE, 0, 0, "Smuggler: gain a good%s",
-              free ? "" : ", then pay a good or 2 coins")
-        ->value = 3;
-    break;
-  case E_COFFEE_TRADER:
-    if (free || p->coins >= 2 || goods_total(p) > 0)
-      ask_add(g, O_USE, 0, 0, "Coffee Trader: gain 1 coffee%s",
-              free ? "" : ", then pay a good or 2 coins")
-        ->value = 3;
-    break;
-  }
-  if (g->nopts == 0)
-    return;
-  ask_add(g, O_SKIP, 0, 0, "Ignore the %s", enc_names[e]);
-  if (ask(g).id != O_USE)
-    return;
-
-  glog(g, "%s meets the %s.", p->name, enc_names[e]);
-  if (pi == g->cur.seat)
-    g->cur.enc_used |= 1u << e;
-  switch (e) {
-  case E_GOVERNOR:
-    draw_caravan(g, pi);
-    pay_encounter(g, pi, TRUE);
-    break;
-  case E_SMUGGLER: {
-    int k = choose_good(g, pi, "Smuggler: which good do you take?", FALSE, TRUE);
-    gain_good(g, pi, k, 1);
+  switch (f->step) {
+  case 0: {
+    if (!answered(g)) {
+      gboolean free = (p->tiles & T_ENCOUNTER) != 0;
+      gboolean can_gain = FALSE;
+      for (int k = 0; k < NGOODS; k++)
+        if (p->goods[k] < cap(p))
+          can_gain = TRUE;
+      ask_begin(g, pi, "The %s is here", enc_names[e]);
+      switch (e) {
+      case E_GOVERNOR:
+        if (g->cdeck->len + g->cdisc->len > 0)
+          ask_add(g, O_USE, 0, 0, "Governor: draw a Caravansery card%s",
+                  free ? "" : ", then pay 2 coins or discard a card")
+            ->value = 3;
+        break;
+      case E_SMUGGLER:
+        if (can_gain)
+          ask_add(g, O_USE, 0, 0, "Smuggler: gain a good%s",
+                  free ? "" : ", then pay a good or 2 coins")
+            ->value = 3;
+        break;
+      case E_COFFEE_TRADER:
+        if (free || p->coins >= 2 || goods_total(p) > 0)
+          ask_add(g, O_USE, 0, 0, "Coffee Trader: gain 1 coffee%s",
+                  free ? "" : ", then pay a good or 2 coins")
+            ->value = 3;
+        break;
+      }
+      if (g->nopts == 0)
+        return done(g, 0);
+      ask_add(g, O_SKIP, 0, 0, "Ignore the %s", enc_names[e]);
+      return ASK;
+    }
+    if (answer(g).id != O_USE)
+      return done(g, 0);
+    glog(g, "%s meets the %s.", p->name, enc_names[e]);
     if (pi == g->cur.seat)
-      g->cur.smuggled = k;
-    pay_encounter(g, pi, FALSE);
-    break;
+      g->cur.enc_used |= 1u << e;
+    switch (e) {
+    case E_GOVERNOR:
+      draw_caravan(g, pi);
+      call(g, f, 2, P_PAY_ENCOUNTER, pi)->a = TRUE;
+      return RUN;
+    case E_SMUGGLER:
+      call_choose_good(g, f, 1, pi, "Smuggler: which good do you take?", FALSE, TRUE);
+      return RUN;
+    default:
+      gain_coffee(g, pi, 1);
+      call(g, f, 2, P_PAY_ENCOUNTER, pi)->a = FALSE;
+      return RUN;
+    }
   }
-  case E_COFFEE_TRADER:
-    gain_coffee(g, pi, 1);
-    pay_encounter(g, pi, FALSE);
-    break;
+  case 1: /* the Smuggler's good */
+    gain_good(g, pi, g->ret, 1);
+    if (pi == g->cur.seat)
+      g->cur.smuggled = g->ret;
+    call(g, f, 2, P_PAY_ENCOUNTER, pi)->a = FALSE;
+    return RUN;
+  default:
+    if (fogged(g)) {
+      g->enc[e] = 0; /* where it goes is unknown: off the board */
+      return done(g, 0);
+    }
+    g->enc[e] = roll_plain(g);
+    glog(g, "The %s moves to the %s.", enc_names[e], loc_names[g->enc[e]]);
+    return done(g, 0);
   }
-  if (fogged(g)) {
-    g->enc[e] = 0; /* where it goes is unknown: off the board */
-    return;
-  }
-  g->enc[e] = roll_plain(g);
-  glog(g, "The %s moves to the %s.", enc_names[e], loc_names[g->enc[e]]);
 }
 
-static void
-encounters(Game *g, int pi, int loc)
+/* a: location.  Other players' cousins there go home; then the encounters
+ * there.  i: the player or encounter being looked at. */
+Res
+h_encounters(Game *g, Frame *f)
 {
-  if (loc != L_POLICE) {
-    for (int j = 0; j < g->n; j++) {
+  int pi = f->pi, loc = f->a;
+  if (f->step == 0) {
+    while (loc != L_POLICE && f->i < g->n) {
+      int j = f->i++;
       if (j != pi && g->p[j].cousin == loc) {
         send_cousin_home(g, j);
-        glog(g, "%s sends %s's cousin back to the Police Station.",
-             g->p[pi].name, g->p[j].name);
-        cousin_reward(g, pi);
+        glog(g, "%s sends %s's cousin back to the Police Station.", g->p[pi].name,
+             g->p[j].name);
+        call(g, f, 0, P_COUSIN_REWARD, pi);
+        return RUN;
       }
     }
+    f->i = 0;
+    f->step = 1;
   }
-  for (int e = 0; e < NENC; e++)
-    if (g->enc[e] == loc)
-      encounter(g, pi, e);
-}
-
-static void
-arrive(Game *g, int pi, int loc)
-{
-  if (!assistant_phase(g, pi, loc))
-    return;
-  if (!merchant_phase(g, pi, loc))
-    return;
-  for (;;) {
-    ask_begin(g, pi, "At the %s", loc_names[loc]);
-    ask_add(g, O_ACT, loc, 0, "Go on with the %s action", loc_names[loc])
-      ->value = 5;
-    add_anytime(g, pi);
-    Opt o = ask(g);
-    if (o.id == O_ACT)
-      break;
-    handle_anytime(g, pi, &o);
-  }
-  location_action(g, pi, loc, CTX_MERCHANT);
-  encounters(g, pi, loc);
-}
-
-static void
-end_window(Game *g, int pi)
-{
-  for (;;) {
-    ask_begin(g, pi, "End of your turn");
-    add_anytime(g, pi);
-    ask_add(g, O_END_TURN, 0, 0, "End the turn")->value = 2;
-    Opt o = ask(g);
-    if (o.id == O_END_TURN)
-      return;
-    handle_anytime(g, pi, &o);
-  }
-}
-
-static void
-play_turn(Game *g, int pi)
-{
-  Player *p = &g->p[pi];
-  if (!g->sim) {
-    game_free(g->turn_start);
-    g->turn_start = game_clone(g);
-    g_array_set_size(g->turn_choices, 0);
-    g_array_set_size(g->turn_random, 0);
-    g->undo_floor = 0;
-    g->turn_log_len = g->log->len;
-  }
-  g->yellow_used = FALSE;
-  g->did_action = 0;
-  memset(&g->cur, 0, sizeof g->cur);
-  g->cur.seat = pi;
-  g->cur.round = g->turn_no / g->n;
-  g->cur.guild = -1;
-  g->cur.smuggled = -1;
-  for (int e = 0; e < NENC; e++)
-    g->cur.enc_at[e] = g->enc[e];
-  glog(g, "-- %s's turn --", p->name);
-  for (;;) {
-    ask_begin(g, pi, "Your turn: move your merchant, or play a card");
-    add_move_options(g, pi);
-    guint seen = 0;
-    for (guint i = 0; i < p->guild->len; i++) {
-      int t = g_array_index(p->guild, int, i);
-      if (!(seen & (1u << t)) && guild_playable(g, pi, t))
-        ask_add(g, O_GUILD, t, 0, "Guild card instead of moving: %s",
-                guild_names[t])
-          ->value = 3;
-      seen |= 1u << t;
+  while (f->i < NENC) {
+    int e = f->i++;
+    if (g->enc[e] == loc) {
+      call(g, f, 1, P_ENCOUNTER, pi)->a = e;
+      return RUN;
     }
-    add_anytime(g, pi);
-    Opt o = ask(g);
+  }
+  return done(g, 0);
+}
+
+/* a: location. */
+Res
+h_arrive(Game *g, Frame *f)
+{
+  int pi = f->pi, loc = f->a;
+  switch (f->step) {
+  case 0:
+    call(g, f, 1, P_ASSISTANT_PHASE, pi)->a = loc;
+    return RUN;
+  case 1:
+    if (!g->ret)
+      return done(g, 0);
+    call(g, f, 2, P_MERCHANT_PHASE, pi)->a = loc;
+    return RUN;
+  case 2:
+    if (!g->ret)
+      return done(g, 0);
+    f->step = 3;
+    return RUN;
+  case 3: {
+    if (!answered(g)) {
+      ask_begin(g, pi, "At the %s", loc_names[loc]);
+      ask_add(g, O_ACT, loc, 0, "Go on with the %s action", loc_names[loc])->value = 5;
+      add_anytime(g, pi);
+      return ASK;
+    }
+    Opt o = answer(g);
+    if (o.id == O_ACT) {
+      call(g, f, 4, P_LOCATION, pi)->a = loc;
+      return RUN;
+    }
+    return anytime(g, f, 3, o);
+  }
+  case 4:
+    call(g, f, 5, P_ENCOUNTERS, pi)->a = loc;
+    return RUN;
+  default:
+    return done(g, 0);
+  }
+}
+
+Res
+h_end_window(Game *g, Frame *f)
+{
+  if (!answered(g)) {
+    ask_begin(g, f->pi, "End of your turn");
+    add_anytime(g, f->pi);
+    ask_add(g, O_END_TURN, 0, 0, "End the turn")->value = 2;
+    return ASK;
+  }
+  Opt o = answer(g);
+  if (o.id == O_END_TURN)
+    return done(g, 0);
+  return anytime(g, f, 0, o);
+}
+
+/* A public fingerprint of the turn about to be played, so that a planner
+ * can tell one turn from the next. */
+static guint64
+turn_key(Game *g)
+{
+  guint64 h = 14695981039346656037ull;
+#define MIX(v) (h = (h ^ (guint64) (v)) * 1099511628211ull)
+  for (int c = 0; c < NLOC; c++)
+    MIX(g->board[c]);
+  MIX(g->turn_no);
+  MIX(g->current);
+  for (int i = 0; i < g->n; i++) {
+    MIX(g->p[i].coins);
+    MIX(g->p[i].rubies);
+    MIX(g->p[i].merchant);
+    for (int k = 0; k < NGOODS; k++)
+      MIX(g->p[i].goods[k]);
+  }
+  MIX(g->cdeck->len);
+  MIX(g->gdeck->len);
+#undef MIX
+  return h;
+}
+
+Res
+h_turn(Game *g, Frame *f)
+{
+  int pi = f->pi;
+  Player *p = &g->p[pi];
+  switch (f->step) {
+  case 0:
+    if (!g->sim) {
+      /* Undo restores this and resolves the turn's choices again. */
+      game_free(g->turn_start);
+      g->turn_start = game_clone(g);
+      g_array_set_size(g->turn_choices, 0);
+      g->turn_random = 0;
+      g->undo_floor = 0;
+      g->turn_log_len = g->log->len;
+      g->turn_decisions = g->decisions->len;
+      g->turn_key = turn_key(g);
+    }
+    g->yellow_used = FALSE;
+    g->did_action = 0;
+    memset(&g->cur, 0, sizeof g->cur);
+    g->cur.seat = pi;
+    g->cur.round = g->turn_no / g->n;
+    g->cur.guild = -1;
+    g->cur.smuggled = -1;
+    for (int e = 0; e < NENC; e++)
+      g->cur.enc_at[e] = g->enc[e];
+    glog(g, "-- %s's turn --", p->name);
+    f->step = 1;
+    return RUN;
+  case 1: {
+    if (!answered(g)) {
+      ask_begin(g, pi, "Your turn: move your merchant, or play a card");
+      add_move_options(g, pi);
+      guint seen = 0;
+      for (guint i = 0; i < p->guild->len; i++) {
+        int t = g_array_index(p->guild, int, i);
+        if (!(seen & (1u << t)) && guild_playable(g, pi, t))
+          ask_add(g, O_GUILD, t, 0, "Guild card instead of moving: %s", guild_names[t])
+            ->value = 3;
+        seen |= 1u << t;
+      }
+      add_anytime(g, pi);
+      return ASK;
+    }
+    Opt o = answer(g);
     if (o.id == O_MOVE) {
       g->cur.loc = o.a;
       do_move(g, pi, o.a, o.b);
-      arrive(g, pi, o.a);
-      break;
+      call(g, f, 3, P_ARRIVE, pi)->a = o.a;
+      return RUN;
     }
     if (o.id == O_GUILD) {
       g->cur.guild = o.a;
-      if (play_guild(g, pi, o.a))
-        continue; /* the fountain card gives a whole new turn */
-      break;
+      call(g, f, 2, P_GUILD, pi)->a = o.a;
+      return RUN;
     }
-    handle_anytime(g, pi, &o);
+    return anytime(g, f, 1, o);
   }
-  end_window(g, pi);
-  g->cur.actions = g->did_action;
-  g->cur.coins = p->coins;
-  g->cur.rubies = p->rubies;
-  g->cur.tiles = p->tiles;
-  if (g->history)
-    g_array_append_val(g->history, g->cur);
+  case 2:
+    /* The Fountain card gives a whole new turn. */
+    f->step = g->ret ? 1 : 3;
+    return RUN;
+  case 3:
+    call(g, f, 4, P_END_WINDOW, pi);
+    return RUN;
+  default:
+    g->cur.actions = g->did_action;
+    g->cur.coins = p->coins;
+    g->cur.rubies = p->rubies;
+    g->cur.tiles = p->tiles;
+    if (g->history)
+      g_array_append_val(g->history, g->cur);
+    return done(g, 0);
+  }
+}
+
+static void
+finish(Game *g)
+{
+  int best_r = -1, best_c = -1;
+  for (int i = 0; i < g->n; i++) {
+    Player *p = &g->p[i];
+    if (p->rubies > best_r || (p->rubies == best_r && p->coins > best_c)) {
+      best_r = p->rubies;
+      best_c = p->coins;
+    }
+  }
+  g->winners = 0;
+  for (int i = 0; i < g->n; i++)
+    if (g->p[i].rubies == best_r && g->p[i].coins == best_c) {
+      g->winners |= 1u << i;
+      glog(g, "%s wins with %d rubies and %d coins!", g->p[i].name, best_r, best_c);
+    }
+  g->ended = TRUE;
+  g->prompt_seat = -1;
+  g->nopts = 0;
+}
+
+/* The whole game: turn after turn until someone has enough rubies and the
+ * round is over.  A simulation plays only its own seat's turns and stops
+ * after each one. */
+Res
+h_game(Game *g, Frame *f)
+{
+  switch (f->step) {
+  case 0:
+    call(g, f, 1, P_TURN, g->sim ? g->solo_seat : g->current);
+    return RUN;
+  case 1: {
+    g->turn_no++;
+    if (g->sim) {
+      g->sim_turns++;
+      f->step = 0;
+      return STOP;
+    }
+    int pi = g->current;
+    if (!g->finishing && g->p[pi].rubies >= RUBIES_TO_END) {
+      g->finishing = TRUE;
+      glog(g, "%s has %d rubies: this is the last round.", g->p[pi].name, g->p[pi].rubies);
+    }
+    if (g->finishing && pi == g->n - 1) {
+      finish(g);
+      f->step = 2;
+      return STOP;
+    }
+    g->current = (pi + 1) % g->n;
+    f->step = 0;
+    return RUN;
+  }
+  default:
+    return STOP; /* over */
+  }
 }
 
 /* ------------------------------------------------------------------ */
-/* Setup and running                                                    */
+/* Setup                                                                */
 
 static gboolean
 placement_ok(Game *g)
@@ -1224,25 +1446,22 @@ setup_board(Game *g)
 }
 
 Game *
-game_new(int nplayers, const char *const *names, const GameOptions *options,
-         guint32 seed, const GameIO *io, gpointer io_data)
+game_new(int nplayers, const char *const *names, const GameOptions *options, guint32 seed)
 {
-  g_return_val_if_fail(nplayers >= GAME_MIN_PLAYERS &&
-                         nplayers <= GAME_MAX_PLAYERS,
-                       NULL);
+  g_return_val_if_fail(nplayers >= GAME_MIN_PLAYERS && nplayers <= GAME_MAX_PLAYERS, NULL);
   Game *g = g_new0(Game, 1);
   g->n = nplayers;
   if (options)
     g->opts = *options;
+  g->seed = seed;
   g->rng = g_rand_new_with_seed(seed);
-  g->io = io;
-  g->io_data = io_data;
   g->log = g_ptr_array_new_with_free_func(g_free);
   g->history = g_array_new(FALSE, FALSE, sizeof(GameTurn));
+  g->decisions = g_array_new(FALSE, FALSE, sizeof(GameDecision));
   g->o = g_new0(Opt, MAX_OPTS);
   g->turn_choices = g_array_new(FALSE, FALSE, sizeof(int));
-  g->turn_random = g_array_new(FALSE, FALSE, sizeof(int));
   g->solo_seat = g->planner_seat = -1;
+  g->answer = -1;
   g->cdeck = g_array_new(FALSE, FALSE, sizeof(int));
   g->cdisc = g_array_new(FALSE, FALSE, sizeof(int));
   g->gdeck = g_array_new(FALSE, FALSE, sizeof(int));
@@ -1298,6 +1517,9 @@ game_new(int nplayers, const char *const *names, const GameOptions *options,
   g->coffee_price = 6;
   g->prompt_seat = -1;
   glog(g, "The game begins with %d players.", nplayers);
+
+  call(g, NULL, 0, P_GAME, 0);
+  game_resume(g);
   return g;
 }
 
@@ -1316,11 +1538,8 @@ game_free(Game *g)
   g_clear_pointer(&g->gdisc, g_array_unref);
   g_clear_pointer(&g->log, g_ptr_array_unref);
   g_clear_pointer(&g->history, g_array_unref);
+  g_clear_pointer(&g->decisions, g_array_unref);
   g_clear_pointer(&g->turn_choices, g_array_unref);
-  g_clear_pointer(&g->turn_random, g_array_unref);
-  g_clear_pointer(&g->rand_script, g_array_unref);
-  g_clear_pointer(&g->choice_script, g_array_unref);
-  g_clear_pointer(&g->replay, g_array_unref);
   game_free(g->turn_start);
   if (g->rng)
     g_rand_free(g->rng);
@@ -1328,42 +1547,18 @@ game_free(Game *g)
   g_free(g);
 }
 
-static void
-finish(Game *g)
-{
-  int best_r = -1, best_c = -1;
-  for (int i = 0; i < g->n; i++) {
-    Player *p = &g->p[i];
-    if (p->rubies > best_r || (p->rubies == best_r && p->coins > best_c)) {
-      best_r = p->rubies;
-      best_c = p->coins;
-    }
-  }
-  g->winners = 0;
-  for (int i = 0; i < g->n; i++)
-    if (g->p[i].rubies == best_r && g->p[i].coins == best_c) {
-      g->winners |= 1u << i;
-      glog(g, "%s wins with %d rubies and %d coins!", g->p[i].name, best_r,
-           best_c);
-    }
-  g->ended = TRUE;
-  g->prompt_seat = -1;
-  g->nopts = 0;
-  if (g->io->finished)
-    g->io->finished(g, g->io_data);
-}
-
 static GArray *
 copy_array(GArray *a)
 {
   if (!a)
     return NULL;
-  GArray *c = g_array_sized_new(FALSE, FALSE, sizeof(int), a->len);
+  GArray *c = g_array_sized_new(FALSE, FALSE, g_array_get_element_size(a), a->len);
   g_array_append_vals(c, a->data, a->len);
   return c;
 }
 
-/* A deep copy of the game state.  The copy has no log and no turn record. */
+/* A deep copy of the game state, procedure stack and prompt included.  The
+ * copy has no log, history, decision record or turn snapshot. */
 Game *
 game_clone(Game *g)
 {
@@ -1382,71 +1577,150 @@ game_clone(Game *g)
   memcpy(c->o, g->o, sizeof(Opt) * g->nopts);
   c->log = NULL;
   c->history = NULL;
+  c->decisions = NULL;
   c->turn_start = NULL;
-  c->turn_choices = NULL;
-  c->turn_random = NULL;
-  c->rand_script = copy_array(g->rand_script);
-  c->choice_script = copy_array(g->choice_script);
-  c->undo_jb = NULL;
-  c->replay = NULL;
+  c->turn_choices = copy_array(g->turn_choices);
   return c;
 }
 
-/* One turn of a real game.  An undo jumps back here with the game restored
- * to the start of the turn, and the turn is played again from its replay. */
-static void
-run_turn(Game *g)
+/* ------------------------------------------------------------------ */
+/* Decisions                                                            */
+
+gboolean
+game_choose(Game *g, int option)
 {
-  jmp_buf jb;
-  g->undo_jb = &jb;
-  if (setjmp(jb) != 0) {
-    /* Restored: nothing on this frame changed since setjmp. */
+  if (!g->waiting || option < 0 || option >= g->nopts)
+    return FALSE;
+  if (!g->sim) {
+    GameDecision d = { g->prompt_seat, option };
+    g_array_append_val(g->decisions, d);
+    g_array_append_val(g->turn_choices, option);
+    if (g->prompt_seat != g->current)
+      g->undo_floor = g->turn_choices->len; /* not this player's to undo */
   }
-  play_turn(g, g->current);
-  g->undo_jb = NULL;
+  g->answer = option;
+  game_resume(g);
+  return TRUE;
+}
+
+gboolean
+game_can_undo(Game *g)
+{
+  return !g->sim && g->waiting && g->turn_start && g->prompt_seat == g->current &&
+         g->turn_choices->len > g->undo_floor;
+}
+
+/* Puts the game back as it was when the turn began, keeping what lives
+ * outside a turn (log, history, decisions) and the prompt counter, which
+ * must keep rising so that answers to old prompts are never taken for new
+ * ones. */
+static void
+restore_turn_start(Game *g)
+{
+  Game *c = game_clone(g->turn_start);
+  for (int i = 0; i < g->n; i++) {
+    g_array_unref(g->p[i].caravan);
+    g_array_unref(g->p[i].guild);
+  }
+  g_array_unref(g->cdeck);
+  g_array_unref(g->cdisc);
+  g_array_unref(g->gdeck);
+  g_array_unref(g->gdisc);
+  g_array_unref(g->turn_choices);
+  if (g->rng)
+    g_rand_free(g->rng);
+  g_free(g->o);
+
+  Game keep = *g;
+  *g = *c;
+  g_free(c);
+  g->log = keep.log;
+  g->log_seq = keep.log_seq;
+  g->history = keep.history;
+  g->decisions = keep.decisions;
+  g->turn_start = keep.turn_start;
+  g->turn_log_len = keep.turn_log_len;
+  g->turn_decisions = keep.turn_decisions;
+  g->prompt_id = keep.prompt_id;
+}
+
+/* Takes back the last choice: the turn starts over from its snapshot and
+ * the choices before the last one are resolved again (the dice and cards
+ * come out the same, as the random generator is part of the snapshot). */
+gboolean
+game_undo(Game *g)
+{
+  if (!game_can_undo(g))
+    return FALSE;
+  guint keep = g->turn_choices->len - 1;
+  int *kept = g_memdup2(g->turn_choices->data, sizeof(int) * MAX(keep, 1));
+  restore_turn_start(g);
+  g_ptr_array_set_size(g->log, MIN(g->turn_log_len, g->log->len));
+  g->log_seq++; /* the log changed: clients redraw it */
+  g_array_set_size(g->decisions, g->turn_decisions);
+  game_resume(g);
+  for (guint i = 0; i < keep; i++)
+    if (!game_choose(g, kept[i]))
+      g_error("undo: the turn could not be resolved again");
+  g_free(kept);
+  return TRUE;
+}
+
+const GameDecision *
+game_decisions(Game *g, int *n)
+{
+  *n = g->decisions ? (int) g->decisions->len : 0;
+  return g->decisions ? (const GameDecision *) g->decisions->data : NULL;
+}
+
+Game *
+game_replay(int nplayers, const char *const *names, const GameOptions *options,
+            guint32 seed, const GameDecision *d, int n)
+{
+  Game *g = game_new(nplayers, names, options, seed);
+  if (!g)
+    return NULL;
+  for (int i = 0; i < n; i++) {
+    if (!g->waiting || g->prompt_seat != d[i].seat || !game_choose(g, d[i].option)) {
+      game_free(g);
+      return NULL;
+    }
+  }
+  return g;
 }
 
 void
-game_run(Game *g)
+game_run(Game *g, const GameIO *io, gpointer data)
 {
-  if (g->sim) {
-    /* A planning simulation plays only one seat, turn after turn, until the
-     * io's turn_done callback leaves (it never returns normally). */
-    for (;;) {
-      play_turn(g, g->solo_seat);
-      g->turn_no++;
-      if (g->io->turn_done)
-        g->io->turn_done(g, g->solo_seat, g->io_data);
+  while (g->waiting) {
+    int i = io->choose(g, g->prompt_seat, data);
+    if (i == GAME_CHOICE_UNDO) {
+      if (!game_undo(g))
+        g_warning("choose() asked to undo where it cannot");
+      continue;
+    }
+    if (!game_choose(g, i)) {
+      g_warning("choose() returned %d for %d options", i, g->nopts);
+      game_choose(g, 0);
     }
   }
-  while (!g->ended) {
-    run_turn(g);
-    int pi = g->current;
-    g->turn_no++;
-    if (!g->finishing && g->p[pi].rubies >= RUBIES_TO_END) {
-      g->finishing = TRUE;
-      glog(g, "%s has %d rubies: this is the last round.", g->p[pi].name,
-           g->p[pi].rubies);
-    }
-    if (g->finishing && pi == g->n - 1)
-      finish(g);
-    else
-      g->current = (pi + 1) % g->n;
-  }
+  if (io->finished)
+    io->finished(g, data);
 }
 
 /* ------------------------------------------------------------------ */
 /* Accessors                                                            */
 
 int game_prompt_id(Game *g) { return g->prompt_id; }
-int game_prompt_seat(Game *g) { return g->prompt_seat; }
+int game_prompt_seat(Game *g) { return g->waiting ? g->prompt_seat : -1; }
 const char *game_prompt_text(Game *g) { return g->prompt_text; }
-int game_prompt_n(Game *g) { return g->nopts; }
+int game_prompt_n(Game *g) { return g->waiting ? g->nopts : 0; }
 int game_nplayers(Game *g) { return g->n; }
 int game_turn_number(Game *g) { return g->turn_no; }
 gboolean game_is_over(Game *g) { return g->ended; }
 guint game_winners(Game *g) { return g->winners; }
 int game_rubies(Game *g, int seat) { return g->p[seat].rubies; }
+guint32 game_seed(Game *g) { return g->seed; }
 
 const char *
 game_prompt_kind(Game *g, int i)
@@ -1470,8 +1744,8 @@ game_prompt_value(Game *g, int i)
 }
 
 static gboolean
-card_count_ok(GArray *deck, GArray *disc, Player *ps, int n, gboolean caravan,
-              int expect, GString *err)
+card_count_ok(GArray *deck, GArray *disc, Player *ps, int n, gboolean caravan, int expect,
+              GString *err)
 {
   int total = deck->len + disc->len;
   for (int i = 0; i < n; i++)
@@ -1490,28 +1764,25 @@ game_check_invariants(Game *g, GString *err)
   gboolean ok = TRUE;
   for (int i = 0; i < g->n; i++) {
     Player *p = &g->p[i];
-    if (p->coins < 0 || p->coins > RESOURCE_MAX || p->coffee < 0 ||
-        p->coffee > RESOURCE_MAX) {
-      g_string_append_printf(err, "%s: coins %d coffee %d\n", p->name,
-                             p->coins, p->coffee);
+    if (p->coins < 0 || p->coins > RESOURCE_MAX || p->coffee < 0 || p->coffee > RESOURCE_MAX) {
+      g_string_append_printf(err, "%s: coins %d coffee %d\n", p->name, p->coins, p->coffee);
       ok = FALSE;
     }
     for (int k = 0; k < NGOODS; k++)
       if (p->goods[k] < 0 || p->goods[k] > cap(p)) {
-        g_string_append_printf(err, "%s: %d %s (cap %d)\n", p->name,
-                               p->goods[k], good_names[k], cap(p));
+        g_string_append_printf(err, "%s: %d %s (cap %d)\n", p->name, p->goods[k],
+                               good_names[k], cap(p));
         ok = FALSE;
       }
-    if (p->extensions < 0 || p->extensions > 3 || p->merchant < 1 ||
-        p->merchant > NLOC || p->cousin < 1 || p->cousin > NLOC) {
+    if (p->extensions < 0 || p->extensions > 3 || p->merchant < 1 || p->merchant > NLOC ||
+        p->cousin < 1 || p->cousin > NLOC) {
       g_string_append_printf(err, "%s: bad position/extensions\n", p->name);
       ok = FALSE;
     }
   }
   for (int i = 0; i < g->nasst; i++) {
     Assistant *a = &g->asst[i];
-    if (a->loc < 0 || a->loc > NLOC ||
-        (a->loc == 0 && (a->holder < 0 || a->holder >= g->n))) {
+    if (a->loc < 0 || a->loc > NLOC || (a->loc == 0 && (a->holder < 0 || a->holder >= g->n))) {
       g_string_append_printf(err, "assistant %d is lost\n", i);
       ok = FALSE;
     }
@@ -1526,6 +1797,10 @@ game_check_invariants(Game *g, GString *err)
       g_string_append_printf(err, "encounter %d at %d\n", e, g->enc[e]);
       ok = FALSE;
     }
+  if (!g->ended && (g->depth < 1 || g->stack[0].proc != P_GAME)) {
+    g_string_append(err, "the procedure stack is broken\n");
+    ok = FALSE;
+  }
   return ok;
 }
 

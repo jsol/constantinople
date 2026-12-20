@@ -1,9 +1,8 @@
 /* The look-ahead planner: preference weights and a beam search over
- * replayed simulations.  See planner.h. */
+ * simulations.  See planner.h. */
 #include "engine/planner.h"
 #include "engine/game-private.h"
 
-#include <setjmp.h>
 #include <string.h>
 
 /* ------------------------------------------------------------------ */
@@ -244,103 +243,52 @@ struct Planner {
 };
 
 typedef struct {
-  jmp_buf jb;
-  Planner *pl;
-  const int *script;
-  guint prefix;
-  const int *line;
-  int line_len;
-  guint pos;
-  int turns;
-  int asks;
-  gboolean want_root;
   RunKind kind;
   int n;
   double eval;
   guint64 hash, sig;
 } Run;
 
-static G_NORETURN void
-run_fail(Run *r)
+/* Plays the planning context on along a line of choices, through as many
+ * of the planner's turns as it takes: the run ends at the next decision
+ * after the line (a branch) or when the horizon is reached (a leaf). */
+static void
+run_sim(Planner *pl, Game *ctx, Run *r, const int *line, int line_len, gboolean want_root)
 {
   r->kind = R_ERROR;
-  longjmp(r->jb, 1);
-}
-
-static int
-sim_choose(Game *g, int seat, gpointer data)
-{
-  Run *r = data;
-  if (++r->asks > 4000)
-    run_fail(r);
-  if (r->pos < r->prefix) {
-    int c = r->script[r->pos++];
-    if (c >= g->nopts)
-      run_fail(r); /* the replay went somewhere else than the real game */
-    return c;
-  }
-  g->fog = TRUE; /* the decision point: from here on randomness is unknown */
-  int k = r->pos - r->prefix;
-  if (k < r->line_len) {
-    int c = r->line[k];
-    r->pos++;
-    if (c >= g->nopts)
-      run_fail(r);
-    return c;
-  }
-  r->kind = R_BRANCH;
-  r->n = g->nopts;
-  r->eval = weights_eval(&r->pl->w, g, seat);
-  r->hash = game_sim_hash(g);
-  r->sig = game_prompt_signature(g);
-  if (r->want_root) {
-    for (int i = 0; i < g->nopts; i++) {
-      r->pl->root_ids[i] = g->o[i].id;
-      r->pl->root_values[i] = g->o[i].value;
-    }
-  }
-  longjmp(r->jb, 1);
-}
-
-static void
-sim_turn_done(Game *g, int seat, gpointer data)
-{
-  Run *r = data;
-  if (r->pos <= r->prefix)
-    run_fail(r); /* the turn ended before reaching the decision point */
-  if (++r->turns >= r->pl->cfg.depth) {
-    r->kind = R_LEAF;
-    r->eval = weights_eval(&r->pl->w, g, seat);
-    longjmp(r->jb, 1);
-  }
-}
-
-static const GameIO sim_io = { sim_choose, NULL, sim_turn_done };
-
-static void
-run_sim(Planner *pl, Game *ctx, Run *r, const int *line, int line_len,
-        gboolean want_root)
-{
-  r->pl = pl;
-  r->script = (const int *) ctx->choice_script->data;
-  r->prefix = ctx->choice_script->len;
-  r->line = line;
-  r->line_len = line_len;
-  r->pos = 0;
-  r->turns = 0;
-  r->asks = 0;
-  r->want_root = want_root;
-  r->kind = R_ERROR;
-
-  Game *volatile g = game_clone(ctx);
-  g->io = &sim_io;
-  g->io_data = r;
-  g->rand_pos = 0;
-  g->fog = FALSE;
   pl->sims++;
-  if (setjmp(r->jb) == 0) {
-    game_run(g);
-    r->kind = R_ERROR; /* not reached */
+  Game *g = game_clone(ctx);
+  int k = 0, steps = 0;
+  for (;;) {
+    if (++steps > 4000)
+      break;
+    if (!g->waiting) {
+      /* A turn is over. */
+      if (g->sim_turns >= pl->cfg.depth) {
+        r->kind = R_LEAF;
+        r->eval = weights_eval(&pl->w, g, g->solo_seat);
+        break;
+      }
+      game_resume(g);
+      continue;
+    }
+    if (k < line_len) {
+      if (!game_choose(g, line[k++]))
+        break; /* the line does not fit */
+      continue;
+    }
+    r->kind = R_BRANCH;
+    r->n = g->nopts;
+    r->eval = weights_eval(&pl->w, g, g->solo_seat);
+    r->hash = game_sim_hash(g);
+    r->sig = game_prompt_signature(g);
+    if (want_root) {
+      for (int i = 0; i < g->nopts; i++) {
+        pl->root_ids[i] = g->o[i].id;
+        pl->root_values[i] = g->o[i].value;
+      }
+    }
+    break;
   }
   game_free(g);
 }
@@ -460,16 +408,16 @@ static int
 follow_cache(Planner *pl, Game *ctx, guint64 key, guint64 root_sig)
 {
   if (pl->cache_line->len == 0 || key != pl->cache_key ||
-      ctx->rand_script->len != pl->cache_random)
+      (guint) ctx->turn_random != pl->cache_random)
     return -1; /* a new turn, or something random happened since */
-  guint len = ctx->choice_script->len;
+  guint len = ctx->turn_choices->len;
   if (len < pl->cache_prefix)
     return -1;
   guint k = len - pl->cache_prefix;
   if (k >= pl->cache_line->len || k >= pl->cache_sigs->len)
     return -1;
   for (guint j = 0; j < k; j++)
-    if (g_array_index(ctx->choice_script, int, pl->cache_prefix + j) !=
+    if (g_array_index(ctx->turn_choices, int, pl->cache_prefix + j) !=
         g_array_index(pl->cache_line, int, j))
       return -1;
   if (g_array_index(pl->cache_sigs, guint64, k) != root_sig)
@@ -480,7 +428,7 @@ follow_cache(Planner *pl, Game *ctx, guint64 key, guint64 root_sig)
 int
 planner_decide(Planner *pl, Game *ctx, int n)
 {
-  g_return_val_if_fail(ctx && ctx->sim && ctx->choice_script, -1);
+  g_return_val_if_fail(ctx && ctx->sim && ctx->waiting && ctx->turn_choices, -1);
   Run r;
   run_sim(pl, ctx, &r, NULL, 0, TRUE);
   if (r.kind != R_BRANCH || r.n != n)
@@ -488,7 +436,7 @@ planner_decide(Planner *pl, Game *ctx, int n)
   if (is_dice_prompt(pl, n))
     return best_value(pl, n); /* chance is not simulated: use the hints */
 
-  guint64 key = game_sim_hash(ctx) ^ (guint64) ctx->planner_seat;
+  guint64 key = ctx->turn_key ^ (guint64) ctx->planner_seat;
   int cached = follow_cache(pl, ctx, key, r.sig);
   if (cached >= 0 && cached < n)
     return cached;
@@ -596,8 +544,8 @@ planner_decide(Planner *pl, Game *ctx, int n)
   g_array_append_vals(pl->cache_line, pick->line, pick->len);
   g_array_append_vals(pl->cache_sigs, pick->sigs, MIN(pick->nsigs, pick->len));
   pl->cache_key = key;
-  pl->cache_prefix = ctx->choice_script->len;
-  pl->cache_random = ctx->rand_script->len;
+  pl->cache_prefix = ctx->turn_choices->len;
+  pl->cache_random = ctx->turn_random;
 
   if (best)
     node_free(best);

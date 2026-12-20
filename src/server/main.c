@@ -22,8 +22,9 @@
  *      (when the prompt says "can_undo"); the earlier prompt comes again
  *   <- {"type":"error", "message"}
  *
- * Every game runs the rules engine in its own thread.  The engine blocks in
- * io_choose() until the main thread hands it an answer through a queue. */
+ * Everything runs on the main loop: an answer is handed to the rules engine
+ * (game_choose() or game_undo()), which runs on to the next decision; then
+ * every player is sent the new state. */
 #include "engine/game.h"
 #include "engine/planner.h"
 
@@ -44,37 +45,25 @@ typedef struct {
 } Seat;
 
 typedef struct {
-  int prompt_id;
-  int option;
-  gboolean abort;
-} Reply;
-
-typedef struct {
   gatomicrefcount ref;
   char *id;
   char *secret;
   int nplayers;
   GameOptions opts;
 
-  /* Main thread only. */
   Seat seats[GAME_MAX_PLAYERS];
   int njoined;
   gboolean started;
   gint64 last_seen; /* last time anyone was connected */
-  GThread *thread;
   Game *game;
-  GAsyncQueue *replies;
 
-  /* Written by the game thread, read by the main thread. */
-  GMutex lock;
+  /* What the players are sent, as of the last decision. */
   char *state[GAME_MAX_PLAYERS];
   char *prompt;
   int prompt_seat;
   int prompt_id;
-  int answered_id;
   gboolean prompt_can_undo;
   gboolean ended;
-  gboolean wants_plan[GAME_MAX_PLAYERS];
 } ServerGame;
 
 static GHashTable *games;
@@ -103,9 +92,6 @@ sg_unref(gpointer data)
   }
   g_free(sg->prompt);
   game_free(sg->game);
-  if (sg->replies)
-    g_async_queue_unref(sg->replies);
-  g_mutex_clear(&sg->lock);
   g_free(sg->id);
   g_free(sg->secret);
   g_free(sg);
@@ -217,7 +203,6 @@ broadcast(ServerGame *sg)
     return;
   }
 
-  g_mutex_lock(&sg->lock);
   for (int i = 0; i < sg->njoined; i++) {
     if (!sg->seats[i].conn || !sg->state[i])
       continue;
@@ -237,34 +222,27 @@ broadcast(ServerGame *sg)
     g_object_unref(b);
     send_json(sg->seats[i].conn, s);
     g_free(s);
-    if (sg->prompt && sg->prompt_seat == i && sg->answered_id != sg->prompt_id)
+    if (sg->prompt && sg->prompt_seat == i)
       send_json(sg->seats[i].conn, sg->prompt);
   }
-  g_mutex_unlock(&sg->lock);
-}
-
-static gboolean
-broadcast_idle(gpointer data)
-{
-  broadcast(data);
-  return G_SOURCE_REMOVE;
 }
 
 /* ------------------------------------------------------------------ */
-/* The game thread                                                      */
+/* Running a game                                                       */
 
+/* Takes in the game as it stands after a decision and tells everyone. */
 static void
-snapshot(ServerGame *sg, Game *game, gboolean with_prompt)
+update(ServerGame *sg)
 {
+  Game *game = sg->game;
+  gboolean with_prompt = !game_is_over(game);
   char *states[GAME_MAX_PLAYERS] = { 0 };
   for (int i = 0; i < sg->nplayers; i++)
     states[i] = game_state_json(game, i);
   char *prompt = with_prompt ? game_prompt_json(game) : NULL;
   if (prompt) {
     int seat = game_prompt_seat(game);
-    g_mutex_lock(&sg->lock);
-    gboolean plan = seat >= 0 && sg->wants_plan[seat];
-    g_mutex_unlock(&sg->lock);
+    gboolean plan = seat >= 0 && sg->seats[seat].planner;
     char *ctx = plan ? game_planning_json(game) : NULL;
     if (ctx) {
       /* Add "plan": {...} to the prompt object. */
@@ -278,7 +256,6 @@ snapshot(ServerGame *sg, Game *game, gboolean with_prompt)
     }
   }
 
-  g_mutex_lock(&sg->lock);
   for (int i = 0; i < sg->nplayers; i++) {
     g_free(sg->state[i]);
     sg->state[i] = states[i];
@@ -288,48 +265,10 @@ snapshot(ServerGame *sg, Game *game, gboolean with_prompt)
   sg->prompt_seat = with_prompt ? game_prompt_seat(game) : -1;
   sg->prompt_id = with_prompt ? game_prompt_id(game) : -1;
   sg->prompt_can_undo = with_prompt && game_can_undo(game);
+  if (!sg->ended && game_is_over(game))
+    g_message("game %s is over", sg->id);
   sg->ended = game_is_over(game);
-  g_mutex_unlock(&sg->lock);
-
-  g_idle_add_full(G_PRIORITY_DEFAULT, broadcast_idle, sg_ref(sg), sg_unref);
-}
-
-static int
-io_choose(Game *game, int seat, gpointer data)
-{
-  ServerGame *sg = data;
-  int id = game_prompt_id(game), n = game_prompt_n(game);
-  snapshot(sg, game, TRUE);
-  for (;;) {
-    Reply *r = g_async_queue_pop(sg->replies);
-    if (r->abort) {
-      g_free(r);
-      g_thread_exit(NULL);
-    }
-    int option = r->option;
-    gboolean ok = r->prompt_id == id &&
-                  ((option >= 0 && option < n) ||
-                   (option == GAME_CHOICE_UNDO && game_can_undo(game)));
-    g_free(r);
-    if (ok)
-      return option;
-  }
-}
-
-static void
-io_finished(Game *game, gpointer data)
-{
-  snapshot(data, game, FALSE);
-}
-
-static const GameIO server_io = { .choose = io_choose, .finished = io_finished };
-
-static gpointer
-game_thread(gpointer data)
-{
-  ServerGame *sg = data;
-  game_run(sg->game);
-  return NULL;
+  broadcast(sg);
 }
 
 static void
@@ -345,28 +284,15 @@ start_game(ServerGame *sg)
   const char *names[GAME_MAX_PLAYERS];
   for (int i = 0; i < sg->nplayers; i++)
     names[i] = sg->seats[i].name;
-  for (int i = 0; i < sg->nplayers; i++)
-    sg->wants_plan[i] = sg->seats[i].planner;
-  sg->replies = g_async_queue_new_full(g_free);
-  sg->game = game_new(sg->nplayers, names, &sg->opts, g_random_int(),
-                      &server_io, sg);
+  sg->game = game_new(sg->nplayers, names, &sg->opts, g_random_int());
   sg->started = TRUE;
-  char *tname = g_strdup_printf("game-%s", sg->id);
-  sg->thread = g_thread_new(tname, game_thread, sg);
-  g_free(tname);
   g_message("game %s started", sg->id);
+  update(sg);
 }
 
 static void
 stop_game(ServerGame *sg)
 {
-  if (sg->thread) {
-    Reply *r = g_new0(Reply, 1);
-    r->abort = TRUE;
-    g_async_queue_push(sg->replies, r);
-    g_thread_join(sg->thread);
-    sg->thread = NULL;
-  }
   for (int i = 0; i < sg->njoined; i++)
     if (sg->seats[i].conn)
       soup_websocket_connection_close(sg->seats[i].conn,
@@ -438,9 +364,6 @@ handle_join(SoupWebsocketConnection *conn, JsonObject *o)
       if (secret_equal(token, sg->seats[i].token)) {
         sg->seats[i].planner =
           json_object_get_boolean_member_with_default(o, "planner", FALSE);
-        g_mutex_lock(&sg->lock);
-        sg->wants_plan[i] = sg->seats[i].planner;
-        g_mutex_unlock(&sg->lock);
         attach(sg, i, conn);
         broadcast(sg);
         return;
@@ -478,7 +401,7 @@ handle_join(SoupWebsocketConnection *conn, JsonObject *o)
   g_message("game %s: %s joined (%d/%d)", sg->id, s->name, sg->njoined,
             sg->nplayers);
   if (sg->njoined == sg->nplayers)
-    start_game(sg); /* the first prompt broadcasts the state */
+    start_game(sg);
   else
     broadcast(sg);
 }
@@ -494,24 +417,16 @@ handle_choose(SoupWebsocketConnection *conn, JsonObject *o)
   }
   int id = json_object_get_int_member_with_default(o, "prompt", -1);
   gboolean undo = strcmp(json_object_get_string_member_with_default(o, "type", ""), "undo") == 0;
-  int option = undo ? GAME_CHOICE_UNDO
-                    : json_object_get_int_member_with_default(o, "option", -1);
-  if (!undo && option < 0)
-    option = -1; /* never mistaken for an undo */
-  g_mutex_lock(&sg->lock);
+  int option = json_object_get_int_member_with_default(o, "option", -1);
   gboolean ok = sg->prompt && sg->prompt_seat == seat && sg->prompt_id == id &&
-                sg->answered_id != id && (!undo || sg->prompt_can_undo);
+                game_prompt_id(sg->game) == id;
   if (ok)
-    sg->answered_id = id;
-  g_mutex_unlock(&sg->lock);
+    ok = undo ? game_undo(sg->game) : game_choose(sg->game, option);
   if (!ok) {
     send_error(conn, "That decision is not yours to make right now.");
     return;
   }
-  Reply *r = g_new0(Reply, 1);
-  r->prompt_id = id;
-  r->option = option;
-  g_async_queue_push(sg->replies, r);
+  update(sg);
 }
 
 static void
@@ -631,7 +546,6 @@ create_game(SoupServerMessage *msg)
   } else {
     ServerGame *sg = g_new0(ServerGame, 1);
     g_atomic_ref_count_init(&sg->ref);
-    g_mutex_init(&sg->lock);
     sg->id = new_game_id();
     sg->secret = g_strdup(gs);
     sg->nplayers = n;
@@ -640,7 +554,7 @@ create_game(SoupServerMessage *msg)
     sg->opts.shared_assistant =
       json_object_get_boolean_member_with_default(o, "shared_assistant", FALSE);
     sg->prompt_seat = -1;
-    sg->prompt_id = sg->answered_id = -1;
+    sg->prompt_id = -1;
     sg->last_seen = g_get_monotonic_time();
     g_hash_table_insert(games, sg->id, sg);
     g_message("game %s created for %d players", sg->id, n);
@@ -666,9 +580,7 @@ list_games(SoupServerMessage *msg)
   g_hash_table_iter_init(&it, games);
   while (g_hash_table_iter_next(&it, &key, &value)) {
     ServerGame *sg = value;
-    g_mutex_lock(&sg->lock);
     gboolean ended = sg->ended;
-    g_mutex_unlock(&sg->lock);
     json_builder_begin_object(b);
     json_builder_set_member_name(b, "id");
     json_builder_add_string_value(b, sg->id);
@@ -760,9 +672,7 @@ reap(gpointer data)
       sg->last_seen = now;
       continue;
     }
-    g_mutex_lock(&sg->lock);
     gboolean ended = sg->ended;
-    g_mutex_unlock(&sg->lock);
     gint64 limit = !sg->started ? IDLE_LOBBY_US
                    : ended      ? IDLE_ENDED_US
                                 : IDLE_GAME_US;

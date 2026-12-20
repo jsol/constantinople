@@ -1,10 +1,14 @@
-/* Planning contexts: the game at the start of the current turn as one seat
- * may know it, plus the turn so far.  See planner.h. */
+/* Planning contexts: the game as one seat may know it, at the decision it
+ * is asked to make.  See planner.h. */
 #include "engine/game-private.h"
 #include "engine/planner.h"
 
 #include <json-glib/json-glib.h>
 #include <string.h>
+
+/* Version 2: the position at the decision itself (the procedure stack). */
+#define PLANNING_VERSION 2
+#define FRAME_INTS 9
 
 static void
 fill(GArray *a, int v)
@@ -33,7 +37,7 @@ fog_for(Game *c, int seat)
     c->rng = NULL;
   }
   c->sim = TRUE;
-  c->fog = FALSE;
+  c->sim_turns = 0;
   c->solo_seat = c->planner_seat = seat;
   c->ev_tea = c->ev_black_market = c->ev_blue_roll = c->ev_dice_resources = 0;
   c->ev_tea_red = c->ev_black_market_red = 0;
@@ -42,19 +46,11 @@ fog_for(Game *c, int seat)
 Game *
 game_planning_context(Game *g)
 {
-  g_return_val_if_fail(g->turn_start != NULL, NULL);
+  g_return_val_if_fail(g->waiting && !g->sim, NULL);
   int seat = g->prompt_seat;
   g_return_val_if_fail(seat == g->current, NULL);
-  Game *c = game_clone(g->turn_start);
+  Game *c = game_clone(g);
   fog_for(c, seat);
-  g_clear_pointer(&c->rand_script, g_array_unref);
-  g_clear_pointer(&c->choice_script, g_array_unref);
-  c->rand_script = g_array_new(FALSE, FALSE, sizeof(int));
-  g_array_append_vals(c->rand_script, g->turn_random->data, g->turn_random->len);
-  c->choice_script = g_array_new(FALSE, FALSE, sizeof(int));
-  g_array_append_vals(c->choice_script, g->turn_choices->data,
-                      g->turn_choices->len);
-  c->rand_pos = 0;
   return c;
 }
 
@@ -205,7 +201,7 @@ game_planning_json(Game *real)
     return NULL;
   JsonBuilder *b = json_builder_new();
   json_builder_begin_object(b);
-  int_member(b, "version", 1);
+  int_member(b, "version", PLANNING_VERSION);
   int_member(b, "n", g->n);
   int_member(b, "seat", g->planner_seat);
   int_member(b, "tile_placement", g->opts.tile_placement);
@@ -271,8 +267,27 @@ game_planning_json(Game *real)
   int_member(b, "current", g->current);
   int_member(b, "turn", g->turn_no);
   int_member(b, "finishing", g->finishing);
-  garray_member(b, "choices", g->choice_script);
-  garray_member(b, "random", g->rand_script);
+  int_member(b, "yellow_used", g->yellow_used);
+  int_member(b, "did_action", g->did_action);
+  int_array(b, "roll", g->roll_d, 2);
+  /* Where the rules are: the procedure stack, top last. */
+  json_builder_set_member_name(b, "stack");
+  json_builder_begin_array(b);
+  for (int i = 0; i < g->depth; i++) {
+    Frame *f = &g->stack[i];
+    int v[FRAME_INTS] = { f->proc, f->step, f->pi, f->a, f->b, f->c, f->d, f->i, f->n };
+    json_builder_begin_array(b);
+    for (int k = 0; k < FRAME_INTS; k++)
+      json_builder_add_int_value(b, v[k]);
+    json_builder_add_string_value(b, f->text);
+    json_builder_end_array(b);
+  }
+  json_builder_end_array(b);
+  int_member(b, "ret", g->ret);
+  /* The turn so far, for the planner's memory of its plan. */
+  int_member(b, "turn_key", (gint64) g->turn_key);
+  garray_member(b, "choices", g->turn_choices);
+  int_member(b, "random", g->turn_random);
   json_builder_end_object(b);
 
   JsonNode *root = json_builder_get_root(b);
@@ -351,6 +366,81 @@ rd_ints(Reader *r, JsonObject *o, const char *name, int *out, int max,
   return len;
 }
 
+/* Arguments a procedure may not do without: what it indexes tables with. */
+static gboolean
+frame_ok(const Frame *f, int n)
+{
+  if (f->proc < 0 || f->proc >= NPROC || f->step < 0 || f->step > 64 || f->pi < 0 ||
+      f->pi >= n || f->i < 0 || f->i > 64 || f->n < 0 || f->n > 64)
+    return FALSE;
+  switch (f->proc) {
+  case P_ARRIVE:
+  case P_ASSISTANT_PHASE:
+  case P_MERCHANT_PHASE:
+  case P_ENCOUNTERS:
+  case P_LOCATION:
+    return f->a >= 1 && f->a <= NLOC;
+  case P_ENCOUNTER:
+    return f->a >= 0 && f->a < NENC;
+  case P_WAREHOUSE:
+    return f->a >= 0 && f->a < BLUE;
+  case P_MARKET:
+    return f->a == 0 || f->a == 1;
+  case P_MOSQUE:
+    return f->a == L_SMALL_MOSQUE || f->a == L_GREAT_MOSQUE;
+  case P_MOSQUE_CARD:
+    return f->a >= 0 && f->a < NGOODS && f->b >= 0 && f->b < NGOODS;
+  case P_CARAVAN:
+    return f->a >= 0 && f->a < NCARAVAN;
+  case P_GUILD:
+    return f->a >= 0 && f->a < NGUILD;
+  case P_ROLL_DICE:
+    return f->c >= 1 && f->c <= 6 && f->d >= 1 && f->d <= 6;
+  default:
+    return TRUE;
+  }
+}
+
+static void
+rd_stack(Reader *r, JsonObject *o, Game *g)
+{
+  JsonArray *st = r->ok ? json_object_get_array_member(o, "stack") : NULL;
+  if (!st || json_array_get_length(st) < 1 || json_array_get_length(st) > MAX_FRAMES) {
+    r->ok = FALSE;
+    return;
+  }
+  for (guint i = 0; i < json_array_get_length(st); i++) {
+    JsonNode *fn = json_array_get_element(st, i);
+    JsonArray *fa = JSON_NODE_HOLDS_ARRAY(fn) ? json_node_get_array(fn) : NULL;
+    if (!fa || json_array_get_length(fa) != FRAME_INTS + 1) {
+      r->ok = FALSE;
+      return;
+    }
+    int v[FRAME_INTS];
+    for (int k = 0; k < FRAME_INTS; k++) {
+      JsonNode *e = json_array_get_element(fa, k);
+      if (json_node_get_value_type(e) != G_TYPE_INT64 || json_node_get_int(e) < -1000 ||
+          json_node_get_int(e) > 100000) {
+        r->ok = FALSE;
+        return;
+      }
+      v[k] = json_node_get_int(e);
+    }
+    JsonNode *tn = json_array_get_element(fa, FRAME_INTS);
+    if (json_node_get_value_type(tn) != G_TYPE_STRING) {
+      r->ok = FALSE;
+      return;
+    }
+    Frame *f = &g->stack[g->depth++];
+    *f = (Frame) { v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], "" };
+    g_strlcpy(f->text, json_node_get_string(tn), sizeof f->text);
+    if (!frame_ok(f, g->n) || (i == 0) != (f->proc == P_GAME)) {
+      r->ok = FALSE;
+      return;
+    }
+  }
+}
+
 static GArray *
 filled(int n, int v)
 {
@@ -382,8 +472,9 @@ game_planning_from_json(const char *json, GError **error)
   g->o = g_new0(Opt, MAX_OPTS);
   g->solo_seat = g->planner_seat = -1;
   g->prompt_seat = -1;
+  g->answer = -1;
 
-  rd_int(&r, o, "version", 1, 1);
+  rd_int(&r, o, "version", PLANNING_VERSION, PLANNING_VERSION);
   g->n = rd_int(&r, o, "n", GAME_MIN_PLAYERS, GAME_MAX_PLAYERS);
   int seat = rd_int(&r, o, "seat", 0, g->n - 1);
   g->opts.tile_placement = rd_int(&r, o, "tile_placement", 0, 1);
@@ -502,10 +593,15 @@ game_planning_from_json(const char *json, GError **error)
   g->current = rd_int(&r, o, "current", 0, g->n - 1);
   g->turn_no = rd_int(&r, o, "turn", 0, G_MAXINT);
   g->finishing = rd_int(&r, o, "finishing", 0, 1);
-  g->choice_script = g_array_new(FALSE, FALSE, sizeof(int));
-  rd_ints(&r, o, "choices", NULL, 0, g->choice_script, 0, MAX_OPTS - 1);
-  g->rand_script = g_array_new(FALSE, FALSE, sizeof(int));
-  rd_ints(&r, o, "random", NULL, 0, g->rand_script, 0, 100);
+  g->yellow_used = rd_int(&r, o, "yellow_used", 0, 1);
+  g->did_action = rd_int(&r, o, "did_action", 0, G_MAXINT);
+  rd_ints(&r, o, "roll", g->roll_d, 2, NULL, 0, 6);
+  rd_stack(&r, o, g);
+  g->ret = rd_int(&r, o, "ret", -1000, 100000);
+  g->turn_key = (guint64) rd_int(&r, o, "turn_key", G_MININT64, G_MAXINT64);
+  g->turn_choices = g_array_new(FALSE, FALSE, sizeof(int));
+  rd_ints(&r, o, "choices", NULL, 0, g->turn_choices, 0, MAX_OPTS - 1);
+  g->turn_random = rd_int(&r, o, "random", 0, G_MAXINT);
   g_object_unref(parser);
 
   if (r.ok && g->current != seat) {
@@ -522,5 +618,13 @@ game_planning_from_json(const char *json, GError **error)
   }
   g->sim = TRUE;
   g->solo_seat = g->planner_seat = seat;
+  /* The decision to plan: built again from where the rules stand. */
+  g->waiting = TRUE;
+  if (!rebuild_prompt(g) || g->prompt_seat != seat) {
+    g_set_error(error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                "planning context: no decision for this seat");
+    game_free(g);
+    return NULL;
+  }
   return g;
 }
