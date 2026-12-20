@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Constantinople
+GenericName=Trading Board Game
+Comment=Play the merchant board game with friends and bots over the network
+Exec=constantinople-gtk
+Icon=io.github.jsol.Constantinople
+Terminal=false
+Categories=Game;BoardGame;
+Keywords=board;game;merchant;bazaar;multiplayer;
+StartupNotify=true
+DBusActivatable=false

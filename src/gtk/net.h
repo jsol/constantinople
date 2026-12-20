@@ -1,4 +1,4 @@
-/* The connection to constantinopel-server: HTTP for creating games and a
+/* The connection to constantinople-server: HTTP for creating games and a
  * WebSocket for playing.  Reconnects by itself once it has a seat token. */
 #pragma once
 

@@ -1,6 +1,6 @@
 "use strict";
 
-// Browser client for constantinopel-server.  Everything the server sends is
+// Browser client for constantinople-server.  Everything the server sends is
 // rendered with textContent, never as HTML.
 
 const PLAYER_COLORS = ["var(--p0)", "var(--p1)", "var(--p2)", "var(--p3)", "var(--p4)"];
@@ -175,7 +175,7 @@ function join(game, secret, name) {
 function renderWaiting(msg) {
   $("wait-id").textContent = msg.game;
   $("wait-bot").textContent =
-    `constantinopel-bot -u ${location.origin} -g ${msg.game} -s <secret> -n <count>`;
+    `constantinople-bot -u ${location.origin} -g ${msg.game} -s <secret> -n <count>`;
   const ul = $("wait-seats");
   ul.replaceChildren();
   for (let i = 0; i < msg.players; i++) {
@@ -195,7 +195,7 @@ function render() {
   renderHand(st);
   renderLog(st);
   const mine = app.prompt && app.prompt.seat === app.you;
-  document.title = (mine ? "▶ Your move – " : "") + "Constantinopel";
+  document.title = (mine ? "▶ Your move – " : "") + "Constantinople";
 }
 
 function promptLocs() {

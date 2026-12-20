@@ -1,4 +1,4 @@
-/* constantinopel-bot: plays one or more seats of a game over the network. */
+/* constantinople-bot: plays one or more seats of a game over the network. */
 #include "bot/strategy.h"
 #include "engine/planner.h"
 
@@ -347,7 +347,7 @@ main(int argc, char **argv)
     { "create", 'c', 0, G_OPTION_ARG_INT, &opt_create,
       "Create a game for this many players first", "PLAYERS" },
     { "server-secret", 'S', 0, G_OPTION_ARG_STRING, &opt_server_secret,
-      "Server secret, needed with --create (or $CONSTANTINOPEL_SECRET)", "SECRET" },
+      "Server secret, needed with --create (or $CONSTANTINOPLE_SECRET)", "SECRET" },
     { "tile-placement", 0, 0, G_OPTION_ARG_NONE, &opt_tiles,
       "With --create: optional tile placement rule", NULL },
     { "shared-assistant", 0, 0, G_OPTION_ARG_NONE, &opt_shared,
@@ -359,10 +359,10 @@ main(int argc, char **argv)
     { "budget", 0, 0, G_OPTION_ARG_INT, &opt_budget,
       "Maximum simulations per decision; 0 = no limit (20000)", "N" },
     { "weights", 'w', 0, G_OPTION_ARG_FILENAME, &opt_weights,
-      "Preference weights file (see constantinopel-lab evolve)", "FILE" },
+      "Preference weights file (see constantinople-lab evolve)", "FILE" },
     { NULL },
   };
-  GOptionContext *ctx = g_option_context_new("- Constantinopel bot player");
+  GOptionContext *ctx = g_option_context_new("- Constantinople bot player");
   g_option_context_add_main_entries(ctx, entries, NULL);
   GError *err = NULL;
   if (!g_option_context_parse(ctx, &argc, &argv, &err)) {
@@ -371,8 +371,8 @@ main(int argc, char **argv)
   }
   g_option_context_free(ctx);
 
-  if (!opt_server_secret && g_getenv("CONSTANTINOPEL_SECRET"))
-    opt_server_secret = g_strdup(g_getenv("CONSTANTINOPEL_SECRET"));
+  if (!opt_server_secret && g_getenv("CONSTANTINOPLE_SECRET"))
+    opt_server_secret = g_strdup(g_getenv("CONSTANTINOPLE_SECRET"));
   if (!opt_secret || (!opt_game && !opt_create)) {
     g_printerr("Give --secret and either --game or --create.\n");
     return 1;

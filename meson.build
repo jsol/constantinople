@@ -1,4 +1,4 @@
-project('constantinopel', 'c',
+project('constantinople', 'c',
   version: '0.1.0',
   meson_version: '>= 0.60',
   default_options: ['warning_level=2', 'c_std=gnu11'])
@@ -27,18 +27,18 @@ engine = static_library('cpengine',
   dependencies: [glib, json])
 
 web_res = gnome.compile_resources('web-resources',
-  'web/constantinopel.gresource.xml',
+  'web/constantinople.gresource.xml',
   source_dir: 'web',
   c_name: 'cp_web')
 
-executable('constantinopel-server',
+executable('constantinople-server',
   'src/server/main.c', web_res,
   include_directories: inc,
   link_with: engine,
   dependencies: [glib, gio, soup, json],
   install: true)
 
-executable('constantinopel-bot',
+executable('constantinople-bot',
   'src/bot/main.c',
   include_directories: inc,
   link_with: engine,
@@ -49,19 +49,36 @@ gtk = dependency('gtk4', version: '>= 4.14', required: get_option('gtk'))
 adw = dependency('libadwaita-1', version: '>= 1.6', required: get_option('gtk'))
 if gtk.found() and adw.found()
   gtk_res = gnome.compile_resources('gtk-resources',
-    'src/gtk/constantinopel-gtk.gresource.xml',
+    'src/gtk/constantinople-gtk.gresource.xml',
     source_dir: ['src/gtk', 'art'],
     c_name: 'cp_gtk')
-  executable('constantinopel-gtk',
+  executable('constantinople-gtk',
     'src/gtk/main.c', 'src/gtk/board.c', 'src/gtk/art.c', 'src/gtk/net.c', gtk_res,
     include_directories: inc,
     dependencies: [glib, gio, soup, json, gtk, adw],
     install: true)
+
+  app_id = 'io.github.jsol.Constantinople'
+  install_data('data' / app_id + '.desktop',
+    install_dir: get_option('datadir') / 'applications')
+  install_data('data' / app_id + '.metainfo.xml',
+    install_dir: get_option('datadir') / 'metainfo')
+  install_subdir('data/icons', install_dir: get_option('datadir'))
+
+  desktop_validate = find_program('desktop-file-validate', required: false)
+  if desktop_validate.found()
+    test('desktop-file', desktop_validate, args: [files('data' / app_id + '.desktop')])
+  endif
+  appstreamcli = find_program('appstreamcli', required: false)
+  if appstreamcli.found()
+    test('metainfo', appstreamcli,
+      args: ['validate', '--no-net', files('data' / app_id + '.metainfo.xml')])
+  endif
 endif
 
 libm = meson.get_compiler('c').find_library('m', required: false)
 
-executable('constantinopel-lab',
+executable('constantinople-lab',
   'src/lab/main.c', 'src/lab/stats.c',
   include_directories: inc,
   link_with: engine,

@@ -1,4 +1,4 @@
-# Constantinopel
+# Constantinople
 
 A server for the board game described in [rules.md](rules.md), written in C
 with GLib, libsoup 3 and json-glib (see [tech.md](tech.md)). Players connect
@@ -19,10 +19,10 @@ needs GTK ≥ 4.14 and libadwaita ≥ 1.6; it is built when they are found
 ## Run
 
 ```sh
-./build/constantinopel-server --secret SERVER_SECRET [--port 8080] [--local]
+./build/constantinople-server --secret SERVER_SECRET [--port 8080] [--local]
 ```
 
-The secret can also come from `$CONSTANTINOPEL_SECRET`. Without one the
+The secret can also come from `$CONSTANTINOPLE_SECRET`. Without one the
 server makes one up and prints it.
 
 Open `http://host:8080/`. To create a game you need the server secret, and you
@@ -36,24 +36,24 @@ Bots:
 
 ```sh
 # join an existing game with two bots
-./build/constantinopel-bot -u http://localhost:8080 -g GAMEID -s GAMESECRET -n 2
+./build/constantinople-bot -u http://localhost:8080 -g GAMEID -s GAMESECRET -n 2
 
 # create a 3-player game and fill it with bots (fast)
-./build/constantinopel-bot -c 3 -n 3 -S SERVER_SECRET -s anything -d 0
+./build/constantinople-bot -c 3 -n 3 -S SERVER_SECRET -s anything -d 0
 ```
 
 Desktop client (GTK 4 / libadwaita):
 
 ```sh
-./build/constantinopel-gtk                       # connect page: join or create
-./build/constantinopel-gtk -u http://host:8080 -g GAMEID -s GAMESECRET -n Name
-./build/constantinopel-gtk -g GAMEID             # rejoin a game you have a seat in
-./build/constantinopel-gtk --assets ~/my-tiles   # your own tile images, this session
+./build/constantinople-gtk                       # connect page: join or create
+./build/constantinople-gtk -u http://host:8080 -g GAMEID -s GAMESECRET -n Name
+./build/constantinople-gtk -g GAMEID             # rejoin a game you have a seat in
+./build/constantinople-gtk --assets ~/my-tiles   # your own tile images, this session
 ```
 
 In the lobby the game id and secret have copy buttons (the id is also under
 the main menu during the game), and **Add Bot** fills an open seat with a
-`constantinopel-bot` started on your machine (Easy = greedy, Medium = depth
+`constantinople-bot` started on your machine (Easy = greedy, Medium = depth
 1, Hard = depth 2). It looks for the bot next to the client binary, then on
 `PATH`. Bots leave by themselves when the game ends.
 
@@ -64,7 +64,7 @@ something new has come to light: a die roll, a card drawn, a new market
 sequence, or another player's decision. Other players see the board go back
 too. The client keeps
 your server address, name, seat tokens, game secrets and art settings in
-`~/.config/constantinopel/client.ini` (readable only by you), and notifies you when it is your move
+`~/.config/constantinople/client.ini` (readable only by you), and notifies you when it is your move
 while the window is in the background.
 
 The tile art is built in: original illustrations made by
@@ -87,9 +87,9 @@ gives the old greedy bot, which moves almost at random.
 | `src/server/main.c` | HTTP API and WebSocket protocol, all on one main loop |
 | `src/engine/sim.c`, `planner.c` | Planning contexts, preference weights and the look-ahead search |
 | `src/bot/` | Greedy fallback strategy and the bot client |
-| `src/lab/main.c` | `constantinopel-lab`: bot matches and weight evolution |
+| `src/lab/main.c` | `constantinople-lab`: bot matches and weight evolution |
 | `web/` | Browser client, embedded in the server binary as a GResource |
-| `src/gtk/` | `constantinopel-gtk`: `net.c` (HTTP and WebSocket), `board.c` (the board widget), `art.c` (built-in or custom tile art), `main.c` (pages, sidebar, preferences) |
+| `src/gtk/` | `constantinople-gtk`: `net.c` (HTTP and WebSocket), `board.c` (the board widget), `art.c` (built-in or custom tile art), `main.c` (pages, sidebar, preferences) |
 | `art/` | Built-in tile illustrations and the script that generates them |
 | `tests/test-engine.c` | Plays many complete games in-process; `tests/data/golden.txt` holds reference games |
 
@@ -164,12 +164,12 @@ card type. It then makes the decision that starts the best line.
 
 ```sh
 # who wins: greedy vs. look-ahead 1-3 (seats rotate; runs on all cores)
-./build/constantinopel-lab match -g 200 -p 4 greedy \
+./build/constantinople-lab match -g 200 -p 4 greedy \
     plan:depth=1,beam=8 plan:depth=2,beam=8 plan:depth=3,beam=32
 
 # evolve the preference table, then pit it against the defaults
-./build/constantinopel-lab evolve -P 32 -G 50 -r 12 -d 2 -b 4 -o best.weights
-./build/constantinopel-lab match -g 400 plan:depth=2,beam=4,name=default \
+./build/constantinople-lab evolve -P 32 -G 50 -r 12 -d 2 -b 4 -o best.weights
+./build/constantinople-lab match -g 400 plan:depth=2,beam=4,name=default \
     plan:depth=2,beam=4,weights=best.weights,name=evolved
 ```
 
@@ -202,7 +202,7 @@ Because the population only plays itself, its fitness is relative. `evolve
 --check N` adds an absolute yardstick: after each generation the best plays
 N games in one seat against the starting weights in all the others (fresh
 seeds each time). `-o` then keeps the weights that did best in that check.
-`constantinopel-lab weights FILE...` lists every weight next to its default.
+`constantinople-lab weights FILE...` lists every weight next to its default.
 `--baseline FILE` plays the check games against other weights. `--fix
 extension=25` (repeatable) holds a weight constant, to ask what the best
 strategy looks like when a bot is committed to something. Scores are only
@@ -219,10 +219,10 @@ these turns for real games only (`game_history()`), not in planning
 simulations.
 
 ```sh
-./build/constantinopel-lab match -g 400 --routes runs/d1.jsonl plan:depth=1,beam=8
-./build/constantinopel-lab stats runs/d1.jsonl              # the report
-./build/constantinopel-lab stats --show 5 runs/d1.jsonl     # plus 5 winning routes
-./build/constantinopel-lab stats --bot evolved --skip 2000 runs/*.jsonl
+./build/constantinople-lab match -g 400 --routes runs/d1.jsonl plan:depth=1,beam=8
+./build/constantinople-lab stats runs/d1.jsonl              # the report
+./build/constantinople-lab stats --show 5 runs/d1.jsonl     # plus 5 winning routes
+./build/constantinople-lab stats --bot evolved --skip 2000 runs/*.jsonl
 ```
 
 `stats` compares the winners with the other players:

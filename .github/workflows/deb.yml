@@ -1,0 +1,11 @@
+name: deb
+on:
+  push:
+    tags: ["[0-9]*", "v[0-9]*"]
+  workflow_dispatch:
+jobs:
+  deb:
+    uses: jsol/deb-tools/.github/workflows/deb.yml@v1
+    secrets: inherit
+    permissions:
+      contents: write

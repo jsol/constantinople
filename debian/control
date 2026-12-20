@@ -1,0 +1,31 @@
+Source: constantinople
+Section: games
+Priority: optional
+Maintainer: Jens Olsson <jens@rootsy.nu>
+Build-Depends: debhelper-compat (= 13),
+               meson,
+               ninja-build,
+               pkgconf,
+               libglib2.0-dev,
+               libglib2.0-dev-bin,
+               libsoup-3.0-dev,
+               libjson-glib-dev,
+               libgtk-4-dev,
+               libadwaita-1-dev,
+               desktop-file-utils,
+               appstream
+Standards-Version: 4.7.2
+Homepage: https://github.com/jsol/constantinople
+Rules-Requires-Root: no
+
+Package: constantinople
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: merchant board game for the network, with bots
+ Constantinople is a board game about merchants in a bazaar: move through
+ the market, collect goods, coins and coffee, and be the first to gather
+ enough rubies.
+ .
+ The package contains the GTK client (with a desktop entry), the game
+ server with its browser client, the network bot with look-ahead planning,
+ and the lab tool for bot matches and weight evolution.

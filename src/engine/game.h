@@ -1,4 +1,4 @@
-/* Public API of the Constantinopel rules engine.
+/* Public API of the Constantinople rules engine.
  *
  * The engine is driven by decisions.  game_new() sets up a game and runs the
  * rules until the first decision; the decision is described by the prompt

@@ -72,7 +72,7 @@ cp_art_new(const char *custom_dir)
   for (int loc = 1; loc <= NLOC; loc++) {
     if (art->tex[loc])
       continue;
-    char *path = g_strdup_printf("/io/github/jsol/Constantinopel/locations/%02d.svg", loc);
+    char *path = g_strdup_printf("/io/github/jsol/Constantinople/locations/%02d.svg", loc);
     art->tex[loc] = gdk_texture_new_from_resource(path);
     g_free(path);
   }

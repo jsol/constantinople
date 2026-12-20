@@ -1,4 +1,4 @@
-/* constantinopel-server: hosts games over HTTP + WebSocket.
+/* constantinople-server: hosts games over HTTP + WebSocket.
  *
  * HTTP
  *   POST /api/games  {"server_secret", "game_secret", "players": 2-5,
@@ -634,7 +634,7 @@ static_cb(SoupServer *server, SoupServerMessage *msg, const char *path,
   for (gsize i = 0; i < G_N_ELEMENTS(files); i++) {
     if (strcmp(path, files[i].path) != 0)
       continue;
-    char *rpath = g_strconcat("/constantinopel/web/", files[i].resource, NULL);
+    char *rpath = g_strconcat("/constantinople/web/", files[i].resource, NULL);
     GBytes *bytes = g_resources_lookup_data(rpath, 0, NULL);
     g_free(rpath);
     if (!bytes)
@@ -695,10 +695,10 @@ main(int argc, char **argv)
     { "port", 'p', 0, G_OPTION_ARG_INT, &port, "Port to listen on (8080)", "PORT" },
     { "local", 'l', 0, G_OPTION_ARG_NONE, &local, "Listen on loopback only", NULL },
     { "secret", 's', 0, G_OPTION_ARG_STRING, &secret,
-      "Secret needed to create games (or $CONSTANTINOPEL_SECRET)", "SECRET" },
+      "Secret needed to create games (or $CONSTANTINOPLE_SECRET)", "SECRET" },
     { NULL },
   };
-  GOptionContext *ctx = g_option_context_new("- Constantinopel game server");
+  GOptionContext *ctx = g_option_context_new("- Constantinople game server");
   g_option_context_add_main_entries(ctx, entries, NULL);
   GError *err = NULL;
   if (!g_option_context_parse(ctx, &argc, &argv, &err)) {
@@ -707,8 +707,8 @@ main(int argc, char **argv)
   }
   g_option_context_free(ctx);
 
-  if (!secret && g_getenv("CONSTANTINOPEL_SECRET"))
-    secret = g_strdup(g_getenv("CONSTANTINOPEL_SECRET"));
+  if (!secret && g_getenv("CONSTANTINOPLE_SECRET"))
+    secret = g_strdup(g_getenv("CONSTANTINOPLE_SECRET"));
   if (!secret || !*secret) {
     g_free(secret);
     secret = g_uuid_string_random();
@@ -718,7 +718,7 @@ main(int argc, char **argv)
 
   games = g_hash_table_new_full(g_str_hash, g_str_equal, NULL, sg_unref);
 
-  SoupServer *server = soup_server_new("server-header", "constantinopel", NULL);
+  SoupServer *server = soup_server_new("server-header", "constantinople", NULL);
   soup_server_add_handler(server, "/api", api_cb, NULL, NULL);
   soup_server_add_websocket_handler(server, "/ws", NULL, NULL, websocket_cb,
                                     NULL, NULL);

@@ -1,17 +1,17 @@
-/* constantinopel-lab: experiments with bots, in-process and multithreaded.
+/* constantinople-lab: experiments with bots, in-process and multithreaded.
  *
- *   constantinopel-lab match [options] SPEC SPEC...
+ *   constantinople-lab match [options] SPEC SPEC...
  *     Plays games between bot configurations and reports win rates and the
  *     cost of thinking.  A SPEC is "greedy" or
  *     "plan:depth=2,beam=16,budget=5000,weights=FILE,name=NAME".
  *
- *   constantinopel-lab evolve [options]
+ *   constantinople-lab evolve [options]
  *     Evolves preference weights for the planning bot.
  *
- *   constantinopel-lab stats [options] ROUTES...
+ *   constantinople-lab stats [options] ROUTES...
  *     Statistics over the routes match/evolve saved with --routes.
  *
- *   constantinopel-lab weights FILE...
+ *   constantinople-lab weights FILE...
  *     Compares weight files with the default weights. */
 #include "bot/strategy.h"
 #include "bot/wheelbarrow.h"
@@ -767,7 +767,7 @@ static int
 cmd_weights(int argc, char **argv)
 {
   if (argc < 2) {
-    g_printerr("Usage: constantinopel-lab weights FILE...\n"
+    g_printerr("Usage: constantinople-lab weights FILE...\n"
                "Shows each weight next to its default; * marks a change of more\n"
                "than 25%% in the first file.\n");
     return 1;

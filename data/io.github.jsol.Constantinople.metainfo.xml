@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.jsol.Constantinople</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Constantinople</name>
+  <summary>Merchant board game for the network</summary>
+  <developer id="io.github.jsol">
+    <name>Jens Olsson</name>
+  </developer>
+  <description>
+    <p>
+      Move your merchant through the bazaar, collect goods, coins and coffee,
+      and be the first to gather enough rubies. Play against friends on a
+      Constantinople server, or fill the empty seats with bots.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.jsol.Constantinople.desktop</launchable>
+  <url type="homepage">https://github.com/jsol/constantinople</url>
+  <content_rating type="oars-1.1"/>
+  <categories>
+    <category>Game</category>
+    <category>BoardGame</category>
+  </categories>
+  <releases>
+    <release version="0.1.0" date="2026-12-20"/>
+  </releases>
+</component>

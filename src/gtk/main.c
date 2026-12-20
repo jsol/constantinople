@@ -1,4 +1,4 @@
-/* constantinopel-gtk: a GTK4 / libadwaita client for constantinopel-server. */
+/* constantinople-gtk: a GTK4 / libadwaita client for constantinople-server. */
 #include "gtk/art.h"
 #include "gtk/board.h"
 #include "gtk/net.h"
@@ -6,7 +6,7 @@
 #include <adwaita.h>
 #include <string.h>
 
-#define APP_ID "io.github.jsol.Constantinopel"
+#define APP_ID "io.github.jsol.Constantinople"
 
 typedef struct {
   AdwApplication *app;
@@ -28,7 +28,7 @@ typedef struct {
   AdwActionRow *invite_id_row, *invite_secret_row;
   GtkWidget *add_bot_row;
   AdwComboRow *bot_strength_row;
-  char *bot_path; /* constantinopel-bot, or NULL */
+  char *bot_path; /* constantinople-bot, or NULL */
   int bots_started;
 
   /* Game page. */
@@ -591,21 +591,21 @@ on_copy_secret(GtkButton *b, gpointer data)
   copy_text(a, a->game_secret, "Game secret");
 }
 
-/* constantinopel-bot next to this program (a build tree), else on PATH. */
+/* constantinople-bot next to this program (a build tree), else on PATH. */
 static char *
 find_bot(void)
 {
   char *self = g_file_read_link("/proc/self/exe", NULL);
   if (self) {
     char *dir = g_path_get_dirname(self);
-    char *path = g_build_filename(dir, "constantinopel-bot", NULL);
+    char *path = g_build_filename(dir, "constantinople-bot", NULL);
     g_free(dir);
     g_free(self);
     if (g_file_test(path, G_FILE_TEST_IS_EXECUTABLE))
       return path;
     g_free(path);
   }
-  return g_find_program_in_path("constantinopel-bot");
+  return g_find_program_in_path("constantinople-bot");
 }
 
 typedef struct {
@@ -692,7 +692,7 @@ notify_turn(App *a)
 {
   if (gtk_window_is_active(a->win))
     return;
-  GNotification *n = g_notification_new("Your move in Constantinopel");
+  GNotification *n = g_notification_new("Your move in Constantinople");
   g_notification_set_body(n, str(a->prompt, "text"));
   g_application_send_notification(G_APPLICATION(a->app), "turn", n);
   g_object_unref(n);
@@ -1264,11 +1264,11 @@ show_about(GSimpleAction *act, GVariant *param, gpointer data)
 {
   App *a = data;
   AdwDialog *d = adw_about_dialog_new();
-  adw_about_dialog_set_application_name(ADW_ABOUT_DIALOG(d), "Constantinopel");
+  adw_about_dialog_set_application_name(ADW_ABOUT_DIALOG(d), "Constantinople");
   adw_about_dialog_set_application_icon(ADW_ABOUT_DIALOG(d), "applications-games-symbolic");
   adw_about_dialog_set_version(ADW_ABOUT_DIALOG(d), "0.1.0");
   adw_about_dialog_set_comments(ADW_ABOUT_DIALOG(d),
-                                "A client for the Constantinopel board game server.");
+                                "A client for the Constantinople board game server.");
   adw_dialog_present(d, GTK_WIDGET(a->win));
 }
 
@@ -1324,18 +1324,19 @@ activate(GApplication *gapp, gpointer data)
     G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(gapp), "undo")), FALSE);
 
   a->win = GTK_WINDOW(adw_application_window_new(GTK_APPLICATION(gapp)));
-  gtk_window_set_title(a->win, "Constantinopel");
+  gtk_window_set_title(a->win, "Constantinople");
+  gtk_window_set_icon_name(a->win, APP_ID);
   gtk_window_set_default_size(a->win, 1440, 900);
   g_signal_connect(a->win, "notify::is-active", G_CALLBACK(on_active_changed), a);
 
   GtkWidget *header = adw_header_bar_new();
-  a->title = ADW_WINDOW_TITLE(adw_window_title_new("Constantinopel", ""));
+  a->title = ADW_WINDOW_TITLE(adw_window_title_new("Constantinople", ""));
   adw_header_bar_set_title_widget(ADW_HEADER_BAR(header), GTK_WIDGET(a->title));
   GMenu *menu = g_menu_new();
   g_menu_append(menu, "_Preferences", "app.preferences");
   g_menu_append(menu, "_Copy Game Id", "app.copy-id");
   g_menu_append(menu, "_Leave Game", "app.leave");
-  g_menu_append(menu, "_About Constantinopel", "app.about");
+  g_menu_append(menu, "_About Constantinople", "app.about");
   GtkWidget *menu_button = gtk_menu_button_new();
   gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(menu_button), "open-menu-symbolic");
   gtk_menu_button_set_menu_model(GTK_MENU_BUTTON(menu_button), G_MENU_MODEL(menu));
@@ -1406,7 +1407,7 @@ main(int argc, char **argv)
   a.you = -1;
   a.log_seq = -1;
   a.config = g_key_file_new();
-  a.config_path = g_build_filename(g_get_user_config_dir(), "constantinopel", "client.ini", NULL);
+  a.config_path = g_build_filename(g_get_user_config_dir(), "constantinople", "client.ini", NULL);
   g_key_file_load_from_file(a.config, a.config_path, G_KEY_FILE_KEEP_COMMENTS, NULL);
 
   CpNetCallbacks cb = { on_message, on_status };

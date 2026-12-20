@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gresources>
-  <gresource prefix="/io/github/jsol/Constantinopel">
+  <gresource prefix="/io/github/jsol/Constantinople">
     <file>style.css</file>
     <file>locations/01.svg</file>
     <file>locations/02.svg</file>
