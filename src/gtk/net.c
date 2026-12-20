@@ -271,6 +271,19 @@ cp_net_choose(CpNet *net, gint64 prompt, int option)
   send_json(net, b);
 }
 
+void
+cp_net_undo(CpNet *net, gint64 prompt)
+{
+  JsonBuilder *b = json_builder_new();
+  json_builder_begin_object(b);
+  json_builder_set_member_name(b, "type");
+  json_builder_add_string_value(b, "undo");
+  json_builder_set_member_name(b, "prompt");
+  json_builder_add_int_value(b, prompt);
+  json_builder_end_object(b);
+  send_json(net, b);
+}
+
 typedef struct {
   CpNetCreated done;
   gpointer data;

@@ -6,6 +6,7 @@
 
 #include <glib/gstdio.h>
 #include <json-glib/json-glib.h>
+#include <string.h>
 
 #define MAX_TURNS 3000
 
@@ -101,6 +102,102 @@ test_random_games(void)
     GameOptions o = { seed % 2, (seed / 2) % 2 };
     play(seed, 2 + seed % 4, TRUE, &o);
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Undo: a player who takes back a choice gets exactly the same position and
+ * prompt back, and the game goes on from there. */
+
+typedef struct {
+  GRand *rng;
+  GPtrArray *sigs; /* position + prompt at every choice made, in order */
+  char *expect;    /* after an undo: the position the next prompt must show */
+  int undos;
+} UndoCtx;
+
+static char *
+position(Game *g)
+{
+  /* The spectator's view without the log, which an undo rewrites. */
+  JsonParser *p = json_parser_new();
+  char *state = game_state_json(g, -1);
+  g_assert_true(json_parser_load_from_data(p, state, -1, NULL));
+  JsonObject *o = json_node_get_object(json_parser_get_root(p));
+  json_object_remove_member(o, "log");
+  json_object_remove_member(o, "log_seq");
+  char *view = json_to_string(json_parser_get_root(p), FALSE);
+  GString *s = g_string_new(view);
+  g_string_append_printf(s, "\n%d: %s", game_prompt_seat(g), game_prompt_text(g));
+  for (int i = 0; i < game_prompt_n(g); i++)
+    g_string_append_printf(s, "\n  %s", game_prompt_label(g, i));
+  g_free(view);
+  g_free(state);
+  g_object_unref(p);
+  return g_string_free(s, FALSE);
+}
+
+static int
+undo_choose(Game *g, int seat, gpointer data)
+{
+  UndoCtx *c = data;
+  if (game_turn_number(g) > MAX_TURNS)
+    g_error("game did not end within %d turns", MAX_TURNS);
+  GString *err = g_string_new(NULL);
+  if (!game_check_invariants(g, err))
+    g_error("invariant broken before prompt '%s':\n%s", game_prompt_text(g), err->str);
+  g_string_free(err, TRUE);
+  char *here = position(g);
+  if (c->expect) {
+    if (strcmp(c->expect, here) != 0)
+      g_error("after undo:\n%s\n\nexpected:\n%s", here, c->expect);
+    g_clear_pointer(&c->expect, g_free);
+  }
+  /* A roll was just revealed: what led to it cannot be taken back.  (A die
+   * changed by a card or tile, chosen at the roll's own prompt, can be.) */
+  if (strstr(game_prompt_text(g), "you rolled") && c->sigs->len &&
+      !strstr(g_ptr_array_index(c->sigs, c->sigs->len - 1), "you rolled"))
+    g_assert_false(game_can_undo(g));
+  if (game_can_undo(g) && g_rand_int_range(c->rng, 0, 4) == 0) {
+    g_assert_cmpuint(c->sigs->len, >, 0);
+    c->expect = g_ptr_array_steal_index(c->sigs, c->sigs->len - 1);
+    c->undos++;
+    g_free(here);
+    return GAME_CHOICE_UNDO;
+  }
+  g_ptr_array_add(c->sigs, here);
+  int n = game_prompt_n(g);
+  const char *kinds[256];
+  int values[256];
+  for (int i = 0; i < n; i++) {
+    kinds[i] = game_prompt_kind(g, i);
+    values[i] = game_prompt_value(g, i);
+  }
+  if (g_rand_boolean(c->rng))
+    return g_rand_int_range(c->rng, 0, n);
+  return bot_choose(c->rng, n, kinds, values);
+}
+
+static const GameIO undo_io = { .choose = undo_choose };
+
+static void
+test_undo_games(void)
+{
+  static const char *const names[] = { "A", "B", "C", "D", "E" };
+  int undos = 0;
+  for (guint32 seed = 2000; seed < 2040; seed++) {
+    UndoCtx c = { g_rand_new_with_seed(seed), g_ptr_array_new_with_free_func(g_free), NULL, 0 };
+    GameOptions o = { seed % 2, (seed / 2) % 2 };
+    Game *g = game_new(2 + seed % 4, names, &o, seed, &undo_io, &c);
+    game_run(g);
+    g_assert_true(game_is_over(g));
+    g_assert_null(c.expect);
+    undos += c.undos;
+    game_free(g);
+    g_ptr_array_unref(c.sigs);
+    g_rand_free(c.rng);
+  }
+  g_assert_cmpint(undos, >, 500);
+  g_test_message("undo games: %d undos", undos);
 }
 
 static void
@@ -228,6 +325,7 @@ main(int argc, char **argv)
   g_test_add_func("/engine/prompt-json", test_prompt_json);
   g_test_add_func("/engine/bot-games", test_bot_games);
   g_test_add_func("/engine/half-random-games", test_random_games);
+  g_test_add_func("/engine/undo", test_undo_games);
   g_test_add_func("/planner/weights-file", test_weights_file);
   g_test_add_func("/planner/games", test_planner_games);
   return g_test_run();

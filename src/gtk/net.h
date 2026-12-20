@@ -23,6 +23,8 @@ void cp_net_join(CpNet *net, const char *url, const char *game,
                  const char *token, const char *secret, const char *name);
 void cp_net_disconnect(CpNet *net);
 void cp_net_choose(CpNet *net, gint64 prompt, int option);
+/* Takes back your last choice this turn (when the prompt has "can_undo"). */
+void cp_net_undo(CpNet *net, gint64 prompt);
 /* The token from the last "joined" message, if any. */
 void cp_net_set_token(CpNet *net, const char *token);
 

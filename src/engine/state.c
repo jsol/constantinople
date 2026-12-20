@@ -90,6 +90,16 @@ loc_status(Game *g, int loc)
                            market_coins(m, 3), market_coins(m, 4),
                            market_coins(m, 5));
   }
+  case L_PALACE:
+  case L_GEMSTONE:
+  case L_COFFEE_HOUSE:
+    if (!ruby_left(g, loc))
+      return g_strdup("No rubies left");
+    break;
+  default:
+    break;
+  }
+  switch (loc) {
   case L_PALACE: {
     const int *c = palace_cost(g->palace_step);
     goods_desc(desc, sizeof desc, c);
@@ -187,6 +197,9 @@ loc_costs(JsonBuilder *b, Game *g, int loc)
   case L_GEMSTONE:
   case L_COFFEE_HOUSE:
   case L_PALACE:
+    if (!ruby_left(g, loc))
+      return; /* no costs: the client shows the status, "No rubies left" */
+    break;
   case L_SMALL_MOSQUE:
   case L_GREAT_MOSQUE:
     break;
@@ -408,6 +421,8 @@ game_prompt_json(Game *g)
   json_builder_add_int_value(b, g->prompt_seat);
   json_builder_set_member_name(b, "text");
   json_builder_add_string_value(b, g->prompt_text);
+  json_builder_set_member_name(b, "can_undo");
+  json_builder_add_boolean_value(b, game_can_undo(g));
   json_builder_set_member_name(b, "options");
   json_builder_begin_array(b);
   for (int i = 0; i < g->nopts; i++) {

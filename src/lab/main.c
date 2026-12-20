@@ -14,6 +14,7 @@
  *   constantinopel-lab weights FILE...
  *     Compares weight files with the default weights. */
 #include "bot/strategy.h"
+#include "bot/wheelbarrow.h"
 #include "lab/stats.h"
 #include "engine/game.h"
 #include "engine/planner.h"
@@ -31,6 +32,7 @@
 typedef struct {
   char *name;
   gboolean plan;
+  int wheel; /* 0, or 1 + WheelMode: script=wheel|mosque|pair on top */
   Weights w;
   PlannerConfig cfg;
 } Spec;
@@ -43,6 +45,7 @@ typedef struct {
   gint64 think_us;
   guint64 sims;
   int unfinished;
+  int overrides;
 } Stats;
 
 /* ------------------------------------------------------------------ */
@@ -80,7 +83,8 @@ add_int(JsonBuilder *b, const char *name, gint64 v)
 static void
 add_locs(JsonBuilder *b, const char *name, const int *locs, int n)
 {
-  json_builder_set_member_name(b, name);
+  if (name)
+    json_builder_set_member_name(b, name);
   json_builder_begin_array(b);
   for (int i = 0; i < n; i++)
     json_builder_add_int_value(b, locs[i]);
@@ -117,7 +121,9 @@ write_route(Game *g, const char *const *names, guint32 seed, gboolean finished)
   }
   json_builder_end_array(b);
   /* turns: [seat, round, loc, guild card or -1, [actions], [ruby sources],
-   *         coins, rubies] -- compact, there are many of them. */
+   *         coins, rubies, tiles, [encounter locations at the start],
+   *         encounters used (bits), smuggled good or -1] -- compact, there
+   *         are many of them. */
   json_builder_set_member_name(b, "turns");
   json_builder_begin_array(b);
   for (int i = 0; i < nturns; i++) {
@@ -138,6 +144,10 @@ write_route(Game *g, const char *const *names, guint32 seed, gboolean finished)
     json_builder_end_array(b);
     json_builder_add_int_value(b, t->coins);
     json_builder_add_int_value(b, t->rubies);
+    json_builder_add_int_value(b, t->tiles);
+    add_locs(b, NULL, t->enc_at, 3);
+    json_builder_add_int_value(b, t->enc_used);
+    json_builder_add_int_value(b, t->smuggled);
     json_builder_end_array(b);
   }
   json_builder_end_array(b);
@@ -160,6 +170,7 @@ typedef struct {
   int n;
   const Spec *spec[GAME_MAX_PLAYERS];
   Planner *pl[GAME_MAX_PLAYERS];
+  WheelBot *wb[GAME_MAX_PLAYERS];
   Stats st[GAME_MAX_PLAYERS];
   GRand *rng;
   jmp_buf abort;
@@ -184,6 +195,8 @@ lab_choose(Game *g, int seat, gpointer data)
     st->think_us += g_get_monotonic_time() - t0;
     st->sims += planner_simulations(t->pl[seat]) - s0;
   }
+  if (t->wb[seat])
+    choice = wheel_choose(t->wb[seat], g, seat, choice);
   if (choice < 0) {
     const char *kinds[256];
     int values[256];
@@ -212,6 +225,7 @@ play(Table *t, guint32 seed)
     t->pl[i] = t->spec[i]->plan
                  ? planner_new(&t->spec[i]->w, &t->spec[i]->cfg, seed * 7 + i)
                  : NULL;
+    t->wb[i] = t->spec[i]->wheel ? wheel_new(t->spec[i]->wheel - 1) : NULL;
   }
   GameOptions o = { TRUE, FALSE };
   Game *volatile g = game_new(t->n, names, &o, seed, &lab_io, t);
@@ -235,6 +249,11 @@ play(Table *t, guint32 seed)
     t->st[i].unfinished = !finished;
     planner_free(t->pl[i]);
     t->pl[i] = NULL;
+    if (t->wb[i]) {
+      t->st[i].overrides = wheel_overrides(t->wb[i]);
+      wheel_free(t->wb[i]);
+      t->wb[i] = NULL;
+    }
   }
   game_free(g);
   g_rand_free(t->rng);
@@ -251,6 +270,7 @@ stats_add(Stats *a, const Stats *b)
   a->think_us += b->think_us;
   a->sims += b->sims;
   a->unfinished += b->unfinished;
+  a->overrides += b->overrides;
 }
 
 /* ------------------------------------------------------------------ */
@@ -345,6 +365,16 @@ parse_spec(const char *text, Spec *spec, GError **error)
       ok = weights_load(&spec->w, v, error);
     else if (strcmp(k, "name") == 0)
       spec->name = g_strdup(v);
+    else if (strcmp(k, "script") == 0 && strcmp(v, "wheel") == 0)
+      spec->wheel = 1 + WHEEL_FULL;
+    else if (strcmp(k, "script") == 0 && strcmp(v, "mosque") == 0)
+      spec->wheel = 1 + WHEEL_MOSQUE;
+    else if (strcmp(k, "script") == 0 && strcmp(v, "pair") == 0)
+      spec->wheel = 1 + WHEEL_PAIR;
+    else if (strcmp(k, "script") == 0 && strcmp(v, "chain") == 0)
+      spec->wheel = 1 + WHEEL_CHAIN;
+    else if (strcmp(k, "script") == 0 && strcmp(v, "chainall") == 0)
+      spec->wheel = 1 + WHEEL_CHAIN_ALL;
     else {
       g_set_error(error, G_OPTION_ERROR, G_OPTION_ERROR_BAD_VALUE,
                   "unknown key \"%s\"", k);
@@ -381,6 +411,11 @@ cmd_match(int argc, char **argv)
   GOptionContext *ctx = g_option_context_new("SPEC... - play bots against each other");
   g_option_context_set_description(ctx,
     "SPEC is \"greedy\" or \"plan:depth=D,beam=B,budget=S,weights=FILE,name=N\".\n"
+    "Add script=wheel for the hand-coded wheelbarrow strategy on top, or\n"
+    "script=mosque for the same without the extensions (mosque tile pairs),\n"
+    "script=pair: the Small Mosque pair when the board makes it short,\n"
+    "script=chain: the pair, then the blue tile using the red and green tiles,\n"
+    "script=chainall: the same on every board.\n"
     "Seats rotate so every spec plays every seat equally often.\n");
   g_option_context_add_main_entries(ctx, entries, NULL);
   GError *err = NULL;
@@ -434,6 +469,10 @@ cmd_match(int argc, char **argv)
             s->decisions ? s->think_us / 1000.0 / s->decisions : 0,
             s->decisions ? (double) s->sims / s->decisions : 0);
   }
+  for (int i = 0; i < nspec; i++)
+    if (specs[i].wheel && totals[i].games)
+      g_print("%s: the script chose %.1f moves per game\n", specs[i].name,
+              (double) totals[i].overrides / totals[i].games);
   int unfinished = 0;
   for (int i = 0; i < nspec; i++)
     unfinished += totals[i].unfinished;

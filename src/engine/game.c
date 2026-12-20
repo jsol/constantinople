@@ -141,8 +141,11 @@ glog(Game *g, const char *fmt, ...)
   va_end(ap);
   g_ptr_array_add(g->log, s);
   g->log_seq++;
-  if (g->log->len > LOG_KEEP * 2)
-    g_ptr_array_remove_range(g->log, 0, g->log->len - LOG_KEEP);
+  if (g->log->len > LOG_KEEP * 2) {
+    guint cut = g->log->len - LOG_KEEP;
+    g_ptr_array_remove_range(g->log, 0, cut);
+    g->turn_log_len = g->turn_log_len > cut ? g->turn_log_len - cut : 0;
+  }
 }
 
 void
@@ -173,6 +176,71 @@ ask_add(Game *g, OptId id, int a, int b, const char *fmt, ...)
   return o;
 }
 
+gboolean
+game_can_undo(Game *g)
+{
+  return !g->sim && g->undo_jb && g->turn_choices && g->nopts > 0 &&
+         g->prompt_seat == g->current && g->turn_choices->len > g->undo_floor;
+}
+
+/* Puts the game back as it was when the turn began, keeping what lives
+ * outside a turn (log, history, io) and the prompt counter, which must keep
+ * rising so that answers to old prompts are never taken for new ones. */
+static void
+restore_turn_start(Game *g)
+{
+  Game *c = game_clone(g->turn_start);
+  for (int i = 0; i < g->n; i++) {
+    g_array_unref(g->p[i].caravan);
+    g_array_unref(g->p[i].guild);
+  }
+  g_array_unref(g->cdeck);
+  g_array_unref(g->cdisc);
+  g_array_unref(g->gdeck);
+  g_array_unref(g->gdisc);
+  if (g->rng)
+    g_rand_free(g->rng);
+  g_free(g->o);
+  g_clear_pointer(&g->rand_script, g_array_unref);
+  g_clear_pointer(&g->choice_script, g_array_unref);
+
+  Game keep = *g;
+  *g = *c;
+  g_free(c);
+  g->io = keep.io;
+  g->io_data = keep.io_data;
+  g->log = keep.log;
+  g->log_seq = keep.log_seq;
+  g->history = keep.history;
+  g->turn_start = keep.turn_start;
+  g->turn_choices = keep.turn_choices;
+  g->turn_random = keep.turn_random;
+  g->undo_jb = keep.undo_jb;
+  g->replay = keep.replay;
+  g->replay_pos = keep.replay_pos;
+  g->turn_log_len = keep.turn_log_len;
+  g->prompt_id = keep.prompt_id;
+}
+
+/* Takes back the last choice: the turn starts over and the choices before
+ * it are replayed (the dice and cards come out the same, as the random
+ * generator is restored too), then the prompt is asked again. */
+static G_NORETURN void
+undo_last(Game *g)
+{
+  GArray *replay = g_array_new(FALSE, FALSE, sizeof(int));
+  g_array_append_vals(replay, g->turn_choices->data, g->turn_choices->len - 1);
+  const char *name = g->p[g->current].name;
+  g_ptr_array_set_size(g->log, MIN(g->turn_log_len, g->log->len));
+  g->log_seq++; /* the log changed: clients redraw it */
+  g_debug("%s takes back a choice (%u kept).", name, replay->len);
+  restore_turn_start(g);
+  g_clear_pointer(&g->replay, g_array_unref);
+  g->replay = replay;
+  g->replay_pos = 0;
+  longjmp(*g->undo_jb, 1);
+}
+
 Opt
 ask(Game *g)
 {
@@ -180,13 +248,28 @@ ask(Game *g)
   int i = 0;
   if (g->nopts > 1) {
     g->prompt_id++;
-    i = g->io->choose(g, g->prompt_seat, g->io_data);
+    if (g->replay && g->replay_pos < g->replay->len) {
+      i = g_array_index(g->replay, int, g->replay_pos++);
+    } else {
+      g_clear_pointer(&g->replay, g_array_unref);
+      for (;;) {
+        i = g->io->choose(g, g->prompt_seat, g->io_data);
+        if (i != GAME_CHOICE_UNDO)
+          break;
+        if (game_can_undo(g))
+          undo_last(g);
+        g_warning("choose() asked to undo where it cannot");
+      }
+    }
     if (i < 0 || i >= g->nopts) {
       g_warning("choose() returned %d for %d options", i, g->nopts);
       i = 0;
     }
-    if (!g->sim && g->turn_choices)
+    if (!g->sim && g->turn_choices) {
       g_array_append_val(g->turn_choices, i);
+      if (g->prompt_seat != g->current)
+        g->undo_floor = g->turn_choices->len; /* not this player's to undo */
+    }
   }
   return g->o[i];
 }
@@ -197,8 +280,12 @@ ask(Game *g)
 void
 record_random(Game *g, int v)
 {
-  if (!g->sim && g->turn_random)
+  if (!g->sim && g->turn_random) {
     g_array_append_val(g->turn_random, v);
+    /* Something new came to light: the choices so far stand. */
+    if (g->turn_choices)
+      g->undo_floor = g->turn_choices->len;
+  }
 }
 
 int
@@ -960,6 +1047,8 @@ encounter(Game *g, int pi, int e)
     return;
 
   glog(g, "%s meets the %s.", p->name, enc_names[e]);
+  if (pi == g->cur.seat)
+    g->cur.enc_used |= 1u << e;
   switch (e) {
   case E_GOVERNOR:
     draw_caravan(g, pi);
@@ -968,6 +1057,8 @@ encounter(Game *g, int pi, int e)
   case E_SMUGGLER: {
     int k = choose_good(g, pi, "Smuggler: which good do you take?", FALSE, TRUE);
     gain_good(g, pi, k, 1);
+    if (pi == g->cur.seat)
+      g->cur.smuggled = k;
     pay_encounter(g, pi, FALSE);
     break;
   }
@@ -1046,6 +1137,8 @@ play_turn(Game *g, int pi)
     g->turn_start = game_clone(g);
     g_array_set_size(g->turn_choices, 0);
     g_array_set_size(g->turn_random, 0);
+    g->undo_floor = 0;
+    g->turn_log_len = g->log->len;
   }
   g->yellow_used = FALSE;
   g->did_action = 0;
@@ -1053,6 +1146,9 @@ play_turn(Game *g, int pi)
   g->cur.seat = pi;
   g->cur.round = g->turn_no / g->n;
   g->cur.guild = -1;
+  g->cur.smuggled = -1;
+  for (int e = 0; e < NENC; e++)
+    g->cur.enc_at[e] = g->enc[e];
   glog(g, "-- %s's turn --", p->name);
   for (;;) {
     ask_begin(g, pi, "Your turn: move your merchant, or play a card");
@@ -1086,6 +1182,7 @@ play_turn(Game *g, int pi)
   g->cur.actions = g->did_action;
   g->cur.coins = p->coins;
   g->cur.rubies = p->rubies;
+  g->cur.tiles = p->tiles;
   if (g->history)
     g_array_append_val(g->history, g->cur);
 }
@@ -1223,6 +1320,7 @@ game_free(Game *g)
   g_clear_pointer(&g->turn_random, g_array_unref);
   g_clear_pointer(&g->rand_script, g_array_unref);
   g_clear_pointer(&g->choice_script, g_array_unref);
+  g_clear_pointer(&g->replay, g_array_unref);
   game_free(g->turn_start);
   if (g->rng)
     g_rand_free(g->rng);
@@ -1289,7 +1387,23 @@ game_clone(Game *g)
   c->turn_random = NULL;
   c->rand_script = copy_array(g->rand_script);
   c->choice_script = copy_array(g->choice_script);
+  c->undo_jb = NULL;
+  c->replay = NULL;
   return c;
+}
+
+/* One turn of a real game.  An undo jumps back here with the game restored
+ * to the start of the turn, and the turn is played again from its replay. */
+static void
+run_turn(Game *g)
+{
+  jmp_buf jb;
+  g->undo_jb = &jb;
+  if (setjmp(jb) != 0) {
+    /* Restored: nothing on this frame changed since setjmp. */
+  }
+  play_turn(g, g->current);
+  g->undo_jb = NULL;
 }
 
 void
@@ -1306,8 +1420,8 @@ game_run(Game *g)
     }
   }
   while (!g->ended) {
+    run_turn(g);
     int pi = g->current;
-    play_turn(g, pi);
     g->turn_no++;
     if (!g->finishing && g->p[pi].rubies >= RUBIES_TO_END) {
       g->finishing = TRUE;

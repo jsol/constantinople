@@ -68,6 +68,37 @@ palace_cost(int step)
   return palace_table[CLAMP(step, 0, 5)];
 }
 
+gboolean
+ruby_left(Game *g, int loc)
+{
+  switch (loc) {
+  case L_PALACE:
+    return g->palace_step < PALACE_SOLD_OUT;
+  case L_GEMSTONE:
+    return g->gem_price < GEM_SOLD_OUT;
+  case L_COFFEE_HOUSE:
+    return g->coffee_price < COFFEE_SOLD_OUT;
+  default:
+    return FALSE;
+  }
+}
+
+void
+ruby_taken(Game *g, int loc)
+{
+  g_return_if_fail(ruby_left(g, loc));
+  if (loc == L_PALACE)
+    g->palace_step++;
+  else if (loc == L_GEMSTONE)
+    g->gem_price++;
+  else
+    g->coffee_price++;
+  if (ruby_left(g, loc))
+    glog(g, "The price at the %s goes up.", loc_names[loc]);
+  else
+    glog(g, "The %s has no rubies left.", loc_names[loc]);
+}
+
 int
 mosque_requirement(Game *g, int good)
 {
@@ -223,7 +254,11 @@ black_market(Game *g, int pi)
 {
   Player *p = &g->p[pi];
   if (fogged(g)) {
-    g->ev_black_market++; /* the roll is valued by the bot's weights */
+    /* The roll is valued by the bot's weights. */
+    if (p->tiles & TILE(RED))
+      g->ev_black_market_red++;
+    else
+      g->ev_black_market++;
   } else {
     int s = roll_dice(g, pi, TRUE, "Black Market", NULL);
     int blue = s >= 11 ? 3 : s >= 9 ? 2 : s >= 7 ? 1 : 0;
@@ -245,7 +280,12 @@ tea_house(Game *g, int pi, gboolean red_ok, int mult)
 {
   static const int ways[13] = { 0, 0, 1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1 };
   if (fogged(g)) {
-    g->ev_tea += mult; /* valued by the bot's weights */
+    /* Valued by the bot's weights; the red tile only helps at the Tea
+     * House itself, not with the Guild card's roll. */
+    if (red_ok && (g->p[pi].tiles & TILE(RED)))
+      g->ev_tea_red += mult;
+    else
+      g->ev_tea += mult;
     return;
   }
   ask_begin(g, pi, "Tea House: announce a number (3-12)%s",
@@ -370,6 +410,8 @@ static void
 palace(Game *g, int pi)
 {
   Player *p = &g->p[pi];
+  if (!ruby_left(g, L_PALACE))
+    return;
   const int *c = palace_table[g->palace_step];
   int fixed = 0;
   gboolean ok = TRUE;
@@ -399,7 +441,7 @@ palace(Game *g, int pi)
     glog(g, "%s pays 1 %s.", p->name, good_names[k]);
   }
   gain_ruby(g, pi, L_PALACE, "from the Sultan's Palace");
-  g->palace_step = MIN(5, g->palace_step + 1);
+  ruby_taken(g, L_PALACE);
 }
 
 gboolean
@@ -464,6 +506,8 @@ static void
 gemstone(Game *g, int pi)
 {
   Player *p = &g->p[pi];
+  if (!ruby_left(g, L_GEMSTONE))
+    return;
   ask_begin(g, pi, "Gemstone Dealer: a ruby costs %d coins", g->gem_price);
   if (p->coins >= g->gem_price)
     ask_add(g, O_RUBY, 0, 0, "Pay %d coins for a ruby", g->gem_price)->value = 50;
@@ -473,7 +517,7 @@ gemstone(Game *g, int pi)
   p->coins -= g->gem_price;
   glog(g, "%s pays %d coins.", p->name, g->gem_price);
   gain_ruby(g, pi, L_GEMSTONE, "from the Gemstone Dealer");
-  g->gem_price = MIN(23, g->gem_price + 1);
+  ruby_taken(g, L_GEMSTONE);
 }
 
 static void
@@ -643,7 +687,11 @@ tavern_action(Game *g, int pi, int *discount)
   }
   char desc[96];
   goods_desc(desc, sizeof desc, need);
-  if (goods_ok && p->coffee >= MAX(0, 4 - d))
+  static const int locs[3] = { L_PALACE, L_GEMSTONE, L_COFFEE_HOUSE };
+  gboolean any_left = FALSE;
+  for (int i = 0; i < 3; i++)
+    any_left |= ruby_left(g, locs[i]);
+  if (goods_ok && any_left && p->coffee >= MAX(0, 4 - d))
     ask_add(g, O_TAVERN, 3, 0,
             "Pay %d coffee and %s: a ruby from the Palace, Gemstone Dealer "
             "or Coffee House",
@@ -674,18 +722,12 @@ tavern_action(Game *g, int pi, int *discount)
     glog(g, "%s pays %s.", p->name, desc);
     g->tavern_alt ^= 1;
     ask_begin(g, pi, "Tavern: take the ruby from which location?");
-    static const int locs[3] = { L_PALACE, L_GEMSTONE, L_COFFEE_HOUSE };
     for (int i = 0; i < 3; i++)
-      ask_add(g, O_LOC, locs[i], 0, "%s", loc_names[locs[i]])->loc = locs[i];
+      if (ruby_left(g, locs[i]))
+        ask_add(g, O_LOC, locs[i], 0, "%s", loc_names[locs[i]])->loc = locs[i];
     int loc = ask(g).a;
     gain_ruby(g, pi, L_TAVERN, "at the Tavern");
-    if (loc == L_PALACE)
-      g->palace_step = MIN(5, g->palace_step + 1);
-    else if (loc == L_GEMSTONE)
-      g->gem_price = MIN(23, g->gem_price + 1);
-    else
-      g->coffee_price = MIN(10, g->coffee_price + 1);
-    glog(g, "The price at the %s goes up.", loc_names[loc]);
+    ruby_taken(g, loc);
     break;
   }
   }
@@ -695,6 +737,8 @@ static void
 coffee_house(Game *g, int pi)
 {
   Player *p = &g->p[pi];
+  if (!ruby_left(g, L_COFFEE_HOUSE))
+    return;
   ask_begin(g, pi, "Coffee House: a ruby costs %d coffee", g->coffee_price);
   if (p->coffee >= g->coffee_price)
     ask_add(g, O_RUBY, 0, 0, "Pay %d coffee for a ruby", g->coffee_price)
@@ -705,7 +749,7 @@ coffee_house(Game *g, int pi)
   p->coffee -= g->coffee_price;
   glog(g, "%s pays %d coffee.", p->name, g->coffee_price);
   gain_ruby(g, pi, L_COFFEE_HOUSE, "from the Coffee House");
-  g->coffee_price = MIN(10, g->coffee_price + 1);
+  ruby_taken(g, L_COFFEE_HOUSE);
 }
 
 void

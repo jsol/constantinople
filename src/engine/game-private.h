@@ -3,6 +3,8 @@
 
 #include "engine/game.h"
 
+#include <setjmp.h>
+
 #define ROWS 4
 #define COLS 5
 #define NLOC 20
@@ -44,6 +46,8 @@ enum {
 #define TILE(good) (1u << (good))
 #define T_MOVEMENT (1u << 4)
 #define T_ENCOUNTER (1u << 5)
+G_STATIC_ASSERT(TILE(RED) == GAME_TILE_RED && TILE(BLUE) == GAME_TILE_BLUE &&
+                T_MOVEMENT == GAME_TILE_MOVEMENT && T_ENCOUNTER == GAME_TILE_ENCOUNTER);
 
 enum {
   C_GOOD,
@@ -96,6 +100,8 @@ enum {
 #define G_UNKNOWN NGUILD
 
 enum { E_GOVERNOR, E_SMUGGLER, E_COFFEE_TRADER, NENC };
+/* GameTurn.enc_at and enc_used use this order. */
+G_STATIC_ASSERT(NENC == 3 && E_GOVERNOR == 0 && E_SMUGGLER == 1 && E_COFFEE_TRADER == 2);
 
 /* Option ids.  Each maps to a kind string (for GUI and bots) in game.c. */
 typedef enum {
@@ -198,9 +204,10 @@ struct Game {
   int morder[2][5]; /* shuffled sequence order, per market */
   int mpos[2];      /* index into morder of the active sequence */
   int mactive[2];   /* active sequence per market, -1 when unknown */
-  int palace_step;
-  int gem_price;
-  int coffee_price;
+  /* Ruby prices; one step past the last price means sold out. */
+  int palace_step;  /* 0-5, PALACE_SOLD_OUT */
+  int gem_price;    /* 12-23, GEM_SOLD_OUT */
+  int coffee_price; /* 6-10, COFFEE_SOLD_OUT */
   int tavern_alt;
   int mosque_taken[NGOODS];
   int tavern_taken[2]; /* movement, encounter */
@@ -233,6 +240,15 @@ struct Game {
   GArray *turn_choices;
   GArray *turn_random;
 
+  /* Undo (real games only).  turn_choices up to undo_floor cannot be taken
+   * back: something was revealed, or another seat decided, after them.  An
+   * undo restores turn_start and replays the choices kept, from replay. */
+  jmp_buf *undo_jb;   /* set while a turn is played */
+  guint undo_floor;
+  GArray *replay;
+  guint replay_pos;
+  guint turn_log_len; /* log length when the turn began */
+
   /* Simulation (planning) state; see sim.c. */
   gboolean sim;         /* this is a planning copy */
   int solo_seat;        /* simulations only play this seat's turns */
@@ -242,6 +258,9 @@ struct Game {
   guint rand_pos;
   GArray *choice_script; /* choices to replay up to the decision point */
   int ev_tea, ev_black_market, ev_blue_roll, ev_dice_resources;
+  /* The same events for a player with the red tile, which improves the roll
+   * (Tea House 4.9 -> 7.1 coins, Black Market 0.94 -> 1.63 blue goods). */
+  int ev_tea_red, ev_black_market_red;
 };
 
 /* game.c */
@@ -298,6 +317,11 @@ void tavern_action(Game *g, int pi, int *discount);
 gboolean mosque_tile_available(Game *g, int pi, int good, int need);
 void take_mosque_tile(Game *g, int pi, int good);
 const int *palace_cost(int step);
+enum { PALACE_SOLD_OUT = 6, GEM_SOLD_OUT = 24, COFFEE_SOLD_OUT = 11 };
+/* The Sultan's Palace, Gemstone Dealer and Coffee House: rubies left? */
+gboolean ruby_left(Game *g, int loc);
+/* A ruby was taken from one of them: next price, or sold out. */
+void ruby_taken(Game *g, int loc);
 int market_seq_count(int market, int seq, int good);
 int market_coins(int market, int n);
 int post_reward(int visit, int what);

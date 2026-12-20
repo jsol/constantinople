@@ -9,7 +9,9 @@
  *
  * loc is where the merchant moved (0: it did not move), guild the Guild card
  * played instead of moving (-1: none), actions the locations whose action
- * was carried out that turn, ruby sources the location of every ruby gained.
+ * was carried out that turn, ruby sources the location of every ruby gained,
+ * tiles (newer files only) the player's tiles after the turn as GAME_TILE_*
+ * bits.
  *
  * Every player in every game is one sample; winners are compared with the
  * others.  Shared wins count as wins. */
@@ -24,6 +26,12 @@
 #define NLOC 20
 #define NCARD 20
 #define MAXR 6
+#define NTILE 6
+
+static const char *const tile_names[NTILE] = {
+  "red (Small Mosque)", "green (Small Mosque)", "yellow (Great Mosque)",
+  "blue (Great Mosque)", "movement (Tavern)", "encounter (Tavern)",
+};
 
 static const char *const shorts[NLOC + 1] = {
   "-", "Wainwright", "Fabric", "Spice", "Fruit", "Post", "Caravansery",
@@ -53,6 +61,14 @@ typedef struct {
   Count card[NCARD];                        /* played the Guild card */
   Count first[NLOC + 1];                    /* first move */
   Count seat[GAME_MAX_PLAYERS];
+  /* Tiles; only from files that record them. */
+  int tile_samples;
+  Count tile_have[NTILE], tile_not[NTILE];
+  Count tile_when[NTILE][3];                /* by round 8, 9-16, later */
+  Count tile_rank[NTILE][4];                /* 1st..4th player to take it */
+  double tile_round_sum[2][NTILE];          /* winners, others */
+  int tile_round_n[2][NTILE];
+  Count great[4];                           /* none, yellow, blue, both */
   GHashTable *mixes;   /* winners' ruby mix -> count */
   GHashTable *bots;    /* bot name -> Count* */
   int shown;
@@ -148,6 +164,11 @@ add_game(Totals *T, JsonObject *game)
   int nturns[GAME_MAX_PLAYERS] = { 0 }, first[GAME_MAX_PLAYERS] = { 0 };
   int pace[GAME_MAX_PLAYERS][MAXR + 1] = { 0 };
   int got[GAME_MAX_PLAYERS] = { 0 };
+  /* Round each tile was taken (0: never) and how many took it before. */
+  int tile_round[GAME_MAX_PLAYERS][NTILE] = { { 0 } };
+  int tile_rank[GAME_MAX_PLAYERS][NTILE] = { { 0 } };
+  int takers[NTILE] = { 0 };
+  gboolean has_tiles = FALSE;
   for (guint i = 0; i < json_array_get_length(turns); i++) {
     JsonArray *t = json_array_get_array_element(turns, i);
     int s = json_array_get_int_element(t, 0);
@@ -169,6 +190,15 @@ add_game(Totals *T, JsonObject *game)
       int a = json_array_get_int_element(acts, k);
       if (a == loc && a >= 1 && a <= NLOC)
         acted[s][a]++;
+    }
+    if (json_array_get_length(t) > 8) {
+      has_tiles = TRUE;
+      guint tiles = json_array_get_int_element(t, 8);
+      for (int k = 0; k < NTILE; k++)
+        if ((tiles & (1u << k)) && !tile_round[s][k]) {
+          tile_round[s][k] = round + 1;
+          tile_rank[s][k] = ++takers[k];
+        }
     }
     JsonArray *rub = json_array_get_array_element(t, 5);
     for (guint k = 0; k < json_array_get_length(rub); k++) {
@@ -224,6 +254,20 @@ add_game(Totals *T, JsonObject *game)
       }
     if (first[s])
       count(&T->first[first[s]], won);
+    if (has_tiles) {
+      T->tile_samples++;
+      for (int k = 0; k < NTILE; k++) {
+        int r = tile_round[s][k];
+        count(r ? &T->tile_have[k] : &T->tile_not[k], won);
+        if (!r)
+          continue;
+        count(&T->tile_when[k][r <= 8 ? 0 : r <= 16 ? 1 : 2], won);
+        count(&T->tile_rank[k][MIN(tile_rank[s][k], 4) - 1], won);
+        T->tile_round_sum[won ? 0 : 1][k] += r;
+        T->tile_round_n[won ? 0 : 1][k]++;
+      }
+      count(&T->great[(tile_round[s][2] ? 1 : 0) + (tile_round[s][3] ? 2 : 0)], won);
+    }
     count(&T->seat[s], won);
     Count *bc = g_hash_table_lookup(T->bots, bot);
     if (!bc) {
@@ -419,6 +463,47 @@ report(Totals *T)
     if (T->first[l].n)
       g_print("%-12s %7.1f%% %8.1f%%\n", shorts[l], pct(T->first[l].n, players),
               pct(T->first[l].wins, T->first[l].n));
+
+  if (T->tile_samples) {
+    g_print("\n== Tiles (win%% = win rate of the players in that group)\n");
+    g_print("%-22s %7s %8s %8s %9s %9s\n", "tile", "got it", "win% got", "win% not",
+            "round win", "round oth");
+    for (int k = 0; k < NTILE; k++) {
+      int have = T->tile_have[k].n;
+      g_print("%-22s %6.1f%% %7.1f%% %7.1f%%", tile_names[k], pct(have, T->tile_samples),
+              pct(T->tile_have[k].wins, have), pct(T->tile_not[k].wins, T->tile_not[k].n));
+      for (int gi = 0; gi < 2; gi++)
+        if (T->tile_round_n[gi][k])
+          g_print(" %9.1f", T->tile_round_sum[gi][k] / T->tile_round_n[gi][k]);
+        else
+          g_print(" %9s", "-");
+      g_print("\n");
+    }
+    g_print("\nwin%% by when the tile was taken, and by how many took it before\n");
+    g_print("%-22s %9s %9s %9s   %7s %7s %7s %7s\n", "tile", "round 1-8", "9-16", "17+",
+            "1st", "2nd", "3rd", "4th");
+    for (int k = 0; k < NTILE; k++) {
+      g_print("%-22s", tile_names[k]);
+      for (int w = 0; w < 3; w++)
+        if (T->tile_when[k][w].n)
+          g_print(" %5.1f%%%-3s", pct(T->tile_when[k][w].wins, T->tile_when[k][w].n), "");
+        else
+          g_print(" %9s", "-");
+      g_print("  ");
+      for (int r = 0; r < 4; r++)
+        if (T->tile_rank[k][r].n)
+          g_print(" %6.1f%%", pct(T->tile_rank[k][r].wins, T->tile_rank[k][r].n));
+        else
+          g_print(" %7s", "-");
+      g_print("\n");
+    }
+    static const char *const combos[4] = { "no Great Mosque tile", "yellow only",
+                                            "blue only", "yellow and blue" };
+    g_print("\n%-22s %8s %8s\n", "Great Mosque", "share", "win%");
+    for (int c = 0; c < 4; c++)
+      g_print("%-22s %7.1f%% %7.1f%%\n", combos[c], pct(T->great[c].n, T->tile_samples),
+              pct(T->great[c].wins, T->great[c].n));
+  }
 
   g_print("\n== Most common winning ruby mixes\n");
   GHashTableIter it;

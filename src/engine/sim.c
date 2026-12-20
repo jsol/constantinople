@@ -36,6 +36,7 @@ fog_for(Game *c, int seat)
   c->fog = FALSE;
   c->solo_seat = c->planner_seat = seat;
   c->ev_tea = c->ev_black_market = c->ev_blue_roll = c->ev_dice_resources = 0;
+  c->ev_tea_red = c->ev_black_market_red = 0;
 }
 
 Game *
@@ -142,6 +143,8 @@ game_sim_hash(Game *g)
   fnv_int(&f, g->did_action);
   fnv_int(&f, g->ev_tea);
   fnv_int(&f, g->ev_black_market);
+  fnv_int(&f, g->ev_tea_red);
+  fnv_int(&f, g->ev_black_market_red);
   fnv_int(&f, g->ev_blue_roll);
   fnv_int(&f, g->ev_dice_resources);
   /* Where in the turn we are. */
@@ -490,9 +493,9 @@ game_planning_from_json(const char *json, GError **error)
   g->gdisc = filled(rd_int(&r, o, "guild_discard", 0, 100), G_UNKNOWN);
   g->post_visits = rd_int(&r, o, "post_visits", 0, G_MAXINT);
   rd_ints(&r, o, "markets", g->mactive, 2, NULL, -1, 4);
-  g->palace_step = rd_int(&r, o, "palace_step", 0, 5);
-  g->gem_price = rd_int(&r, o, "gem_price", 0, 23);
-  g->coffee_price = rd_int(&r, o, "coffee_price", 0, 10);
+  g->palace_step = rd_int(&r, o, "palace_step", 0, PALACE_SOLD_OUT);
+  g->gem_price = rd_int(&r, o, "gem_price", 0, GEM_SOLD_OUT);
+  g->coffee_price = rd_int(&r, o, "coffee_price", 0, COFFEE_SOLD_OUT);
   g->tavern_alt = rd_int(&r, o, "tavern_alt", 0, 1);
   rd_ints(&r, o, "mosque_taken", g->mosque_taken, NGOODS, NULL, 0, 4);
   rd_ints(&r, o, "tavern_taken", g->tavern_taken, 2, NULL, 0, 4);

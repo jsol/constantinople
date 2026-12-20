@@ -23,8 +23,14 @@ typedef struct {
   gboolean shared_assistant;
 } GameOptions;
 
+/* GameIO.choose may return this instead of an option, when game_can_undo()
+ * says so: the seat's last choice this turn is taken back, and the prompt it
+ * was made at is asked again. */
+#define GAME_CHOICE_UNDO (-2)
+
 typedef struct {
-  /* Called on the game thread.  Returns an index in [0, game_prompt_n()). */
+  /* Called on the game thread.  Returns an index in [0, game_prompt_n()),
+   * or GAME_CHOICE_UNDO. */
   int (*choose)(Game *game, int seat, gpointer data);
   /* Called once when the game is over (optional). */
   void (*finished)(Game *game, gpointer data);
@@ -44,6 +50,10 @@ void game_run(Game *game);
 int game_prompt_id(Game *game);
 int game_prompt_seat(Game *game);
 const char *game_prompt_text(Game *game);
+/* Can the seat being asked take back its last choice?  Only during its own
+ * turn, and only while nothing new has come to light since that choice:
+ * no dice, no cards drawn, no market sequence, no other player's decision. */
+gboolean game_can_undo(Game *game);
 int game_prompt_n(Game *game);
 const char *game_prompt_kind(Game *game, int i);
 const char *game_prompt_label(Game *game, int i);
@@ -72,7 +82,22 @@ typedef struct {
   int nrubies;    /* rubies gained this turn ... */
   int ruby_loc[GAME_TURN_MAX_RUBIES]; /* ... and the location each came from */
   int coins, rubies; /* the player's totals after the turn */
+  guint tiles;       /* the player's tiles after the turn: GAME_TILE_* bits */
+  /* Encounters, in the order Governor, Smuggler, Coffee Trader: where each
+   * stood when the turn began (0: off the board), which were used (bits),
+   * and the good the Smuggler gave (0-3: red, green, yellow, blue; -1). */
+  int enc_at[3];
+  guint enc_used;
+  int smuggled;
 } GameTurn;
+
+/* Tile bits: the mosque tiles by colour, then the two Tavern tiles. */
+#define GAME_TILE_RED (1u << 0)
+#define GAME_TILE_GREEN (1u << 1)
+#define GAME_TILE_YELLOW (1u << 2)
+#define GAME_TILE_BLUE (1u << 3)
+#define GAME_TILE_MOVEMENT (1u << 4)
+#define GAME_TILE_ENCOUNTER (1u << 5)
 
 /* Every turn played so far, in order. */
 const GameTurn *game_history(Game *game, int *n);

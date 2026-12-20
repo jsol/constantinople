@@ -237,9 +237,19 @@ tok_assistant(Tokens *t, int owner, gboolean shared)
   graphene_rect_t r = GRAPHENE_RECT_INIT(t->x, t->y + (t->size - d) / 2, d, d);
   GdkRGBA c, edge;
   cp_player_color(owner, &c);
-  rgba(&edge, shared ? "#ffffff" : "rgba(0,0,0,0.5)");
-  fill_round(t->s, &r, d * 0.15, &c);
-  border_round(t->s, &r, d * 0.15, shared ? 2 : 1, &edge);
+  rgba(&edge, "rgba(0,0,0,0.5)");
+  if (shared) {
+    /* Anyone's to use: ivory, ringed in the colour of whoever placed it. */
+    GdkRGBA ivory;
+    rgba(&ivory, "#f7f1e1");
+    fill_round(t->s, &r, d * 0.15, &ivory);
+    graphene_rect_t in = r;
+    graphene_rect_inset(&in, MAX(1, d * 0.08), MAX(1, d * 0.08));
+    border_round(t->s, &in, d * 0.1, MAX(1.5, d * 0.16), &c);
+  } else {
+    fill_round(t->s, &r, d * 0.15, &c);
+  }
+  border_round(t->s, &r, d * 0.15, 1, &edge);
   tok_advance(t, d);
 }
 
@@ -718,6 +728,22 @@ on_query_tooltip(GtkWidget *w, int x, int y, gboolean keyboard, GtkTooltip *tip,
                              (int) json_object_get_int_member(p, "assistants_held"));
     if (json_object_get_int_member(p, "cousin") == loc)
       g_string_append_printf(s, "\n%s's cousin", pn);
+    g_free(pn);
+  }
+  JsonArray *assistants = array(b, "assistants");
+  for (guint i = 0; assistants && i < json_array_get_length(assistants); i++) {
+    JsonObject *a = json_array_get_object_element(assistants, i);
+    if (json_object_get_int_member(a, "loc") != loc)
+      continue;
+    int owner = json_object_get_int_member(a, "owner");
+    JsonObject *p = players && owner >= 0 && owner < (int) json_array_get_length(players)
+                      ? json_array_get_object_element(players, owner)
+                      : NULL;
+    char *pn = g_markup_escape_text(p ? member_str(p, "name") : "?", -1);
+    if (json_object_get_boolean_member_with_default(a, "shared", FALSE))
+      g_string_append_printf(s, "\nShared assistant, placed by %s: any merchant may use it", pn);
+    else
+      g_string_append_printf(s, "\n%s's assistant", pn);
     g_free(pn);
   }
   JsonArray *encounters = array(b, "encounters");

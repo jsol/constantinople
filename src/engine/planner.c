@@ -30,6 +30,8 @@ enum {
   W_BLACK_MARKET,
   W_BLUE_ROLL,
   W_DICE_RESOURCES,
+  W_TEA_HOUSE_RED,
+  W_BLACK_MARKET_RED,
   W_CARAVAN_UNKNOWN,
   W_GUILD_UNKNOWN,
   W_CARAVAN0,
@@ -43,7 +45,8 @@ static const char *const base_names[W_CARAVAN0] = {
   "ruby", "coin", "coffee", "red", "green", "yellow", "blue", "extension",
   "tile_red", "tile_green", "tile_yellow", "tile_blue", "tile_movement",
   "tile_encounter", "assistant", "cousin_home", "tea_house", "black_market",
-  "blue_roll", "dice_resources", "caravan_unknown", "guild_unknown",
+  "blue_roll", "dice_resources", "tea_house_red", "black_market_red",
+  "caravan_unknown", "guild_unknown",
 };
 
 static const char *const caravan_slugs[NCARAVAN] = {
@@ -121,6 +124,9 @@ weights_default(Weights *w)
     [W_ASSISTANT] = 1.5, [W_COUSIN_HOME] = 1,
     [W_TEA_HOUSE] = 6, [W_BLACK_MARKET] = 4, [W_BLUE_ROLL] = 4,
     [W_DICE_RESOURCES] = 4, [W_CARAVAN_UNKNOWN] = 3, [W_GUILD_UNKNOWN] = 5,
+    /* The red tile's better rolls: tea_house * 7.12 / 4.92, and
+     * black_market + 0.69 more blue goods at 2.5. */
+    [W_TEA_HOUSE_RED] = 8.7, [W_BLACK_MARKET_RED] = 5.7,
   };
   memset(w, 0, sizeof *w);
   memcpy(w->v, base, sizeof base);
@@ -204,7 +210,8 @@ weights_eval(const Weights *W, Game *g, int seat)
     s += w[W_COUSIN_HOME];
   s += w[W_TEA_HOUSE] * g->ev_tea + w[W_BLACK_MARKET] * g->ev_black_market +
        w[W_BLUE_ROLL] * g->ev_blue_roll +
-       w[W_DICE_RESOURCES] * g->ev_dice_resources;
+       w[W_DICE_RESOURCES] * g->ev_dice_resources +
+       w[W_TEA_HOUSE_RED] * g->ev_tea_red + w[W_BLACK_MARKET_RED] * g->ev_black_market_red;
   for (guint i = 0; i < p->caravan->len; i++) {
     int t = g_array_index(p->caravan, int, i);
     s += t == C_UNKNOWN ? w[W_CARAVAN_UNKNOWN] : w[W_CARAVAN0 + t];

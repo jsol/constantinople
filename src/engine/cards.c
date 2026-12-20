@@ -22,15 +22,15 @@ caravan_anytime_ok(Game *g, int pi, int type)
   case C_DICE_RESOURCES:
     return TRUE;
   case C_REDO_PALACE:
-    return (g->did_action & (1u << L_PALACE)) != 0;
+    return (g->did_action & (1u << L_PALACE)) != 0 && ruby_left(g, L_PALACE);
   case C_REDO_POST:
     return (g->did_action & (1u << L_POST)) != 0;
   case C_REDO_GEMSTONE:
-    return (g->did_action & (1u << L_GEMSTONE)) != 0;
+    return (g->did_action & (1u << L_GEMSTONE)) != 0 && ruby_left(g, L_GEMSTONE);
   case C_REDO_WAINWRIGHT:
     return (g->did_action & (1u << L_WAINWRIGHT)) != 0;
   case C_REDO_COFFEE_HOUSE:
-    return (g->did_action & (1u << L_COFFEE_HOUSE)) != 0;
+    return (g->did_action & (1u << L_COFFEE_HOUSE)) != 0 && ruby_left(g, L_COFFEE_HOUSE);
   case C_COUSIN:
     return p->cousin != L_POLICE;
   case C_RETURN_ASSISTANT:
@@ -195,15 +195,15 @@ guild_playable(Game *g, int pi, int type)
   case G_SELL20:
     return p->goods[RED] && p->goods[BLUE] && p->goods[GREEN];
   case G_PALACE:
-    return goods_total(p) >= 6;
+    return goods_total(p) >= 6 && ruby_left(g, L_PALACE);
   case G_SMALL_MOSQUE:
     return mosque_card_ok(g, pi, RED, GREEN);
   case G_GREAT_MOSQUE:
     return mosque_card_ok(g, pi, YELLOW, BLUE);
   case G_GEMSTONE:
-    return p->coins >= 15;
+    return p->coins >= 15 && ruby_left(g, L_GEMSTONE);
   case G_COFFEE_HOUSE:
-    return p->coffee >= (g->coffee_price + 1) / 2;
+    return p->coffee >= (g->coffee_price + 1) / 2 && ruby_left(g, L_COFFEE_HOUSE);
   case G_UNKNOWN:
     return FALSE;
   default:
@@ -317,7 +317,7 @@ play_guild(Game *g, int pi, int type)
       glog(g, "%s pays 1 %s.", p->name, good_names[k]);
     }
     gain_ruby(g, pi, L_PALACE, "from the Sultan's Palace");
-    g->palace_step = MIN(5, g->palace_step + 1);
+    ruby_taken(g, L_PALACE);
     break;
   case G_SMALL_MOSQUE:
     mosque_card(g, pi, RED, GREEN);
@@ -329,7 +329,7 @@ play_guild(Game *g, int pi, int type)
     p->coins -= 15;
     glog(g, "%s pays 15 coins.", p->name);
     gain_ruby(g, pi, L_GEMSTONE, "from the Gemstone Dealer");
-    g->gem_price = MIN(23, g->gem_price + 1);
+    ruby_taken(g, L_GEMSTONE);
     gain_coffee(g, pi, p->rubies);
     break;
   case G_COFFEE5:
@@ -355,7 +355,7 @@ play_guild(Game *g, int pi, int type)
     p->coffee -= cost;
     glog(g, "%s pays %d coffee.", p->name, cost);
     gain_ruby(g, pi, L_COFFEE_HOUSE, "from the Coffee House");
-    g->coffee_price = MIN(10, g->coffee_price + 1);
+    ruby_taken(g, L_COFFEE_HOUSE);
     break;
   }
   }

@@ -58,7 +58,11 @@ the main menu during the game), and **Add Bot** fills an open seat with a
 `PATH`. Bots leave by themselves when the game ends.
 
 Click a highlighted tile to choose the option for that location; if a
-location has several options, the sidebar lists just those. The client keeps
+location has several options, the sidebar lists just those. **Undo** (or
+Ctrl+Z) takes back your last choice in your turn, one step at a time, until
+something new has come to light: a die roll, a card drawn, a new market
+sequence, or another player's decision. Other players see the board go back
+too. The client keeps
 your server address, name, seat tokens, game secrets and art settings in
 `~/.config/constantinopel/client.ini` (readable only by you), and notifies you when it is your move
 while the window is in the background.
@@ -97,6 +101,12 @@ thread and blocks until the answer arrives. Validation is therefore
 trivial: any index in range is a legal move. Bots and the GUI need no rules
 knowledge. Larger choices are split into small steps, for example the Exchange
 card is "give one item / done", repeated.
+
+**Undo** restores the snapshot taken when the turn began and replays every
+choice of the turn but the last; the random generator is part of the
+snapshot, so the dice and cards come out the same. Choices made before a die
+roll, a card draw, a market sequence change or another seat's decision are
+locked (`game_can_undo()`).
 
 ## Planning bots
 
@@ -143,13 +153,30 @@ card type. It then makes the decision that starts the best line.
     plan:depth=2,beam=4,weights=best.weights,name=evolved
 ```
 
+A plan spec can add `script=wheel`: the hand-coded wheelbarrow strategy in
+`src/bot/wheelbarrow.c`. It extends the wheelbarrow, fills it at the
+warehouses, and takes mosque tiles (pairs first), selling at the markets when
+it needs coins. It only steers the moves and makes the purchases; the planner
+underneath decides everything else. `script=mosque` is the same without the
+extensions. `script=pair` goes only for the Small Mosque pair, and only on
+boards where the Fabric and Spice Warehouses and the Small Mosque are one
+move apart; otherwise it leaves every decision to the planner. `script=chain`
+continues after the pair towards the Great Mosque's blue tile: the Black
+Market (better rolls with the red tile), the Tea House when short of coins,
+blue goods bought with the green tile and taken from the Smuggler.
+`script=chainall` does the same on every board. These scripts exist only in the lab, not in the network bot.
+
 `match` reports the win rate against the fair share, rubies, milliseconds and
 simulations per decision. In `evolve`, each generation every individual plays
 `-r` games against others from the population. Fitness is the win share, with
 rubies as a tie-breaker. The best quarter survives, and the rest are mutated
 crossovers of the better half. The best weights are saved after every
 generation. Weights files are plain key files (`[weights]`, `ruby=40`, …);
-missing keys keep their defaults.
+missing keys keep their defaults. The planner does not simulate dice: a Tea House visit or a Black
+Market roll counts as an event valued by `tea_house` or `black_market`, or
+by `tea_house_red` or `black_market_red` when the player holds the red tile.
+The red tile improves those rolls (Tea House 4.9 → 7.1 coins on average,
+Black Market 0.94 → 1.63 blue goods).
 
 Because the population only plays itself, its fitness is relative. `evolve
 --check N` adds an absolute yardstick: after each generation the best plays
@@ -167,7 +194,7 @@ could be scaled away.
 
 `match` and `evolve` take `--routes FILE`, which appends one JSON line per
 game: the board, the players, and every turn as `[seat, round, location,
-guild card, [actions], [ruby sources], coins, rubies]`. The engine records
+guild card, [actions], [ruby sources], coins, rubies, tiles]`. The engine records
 these turns for real games only (`game_history()`), not in planning
 simulations.
 
@@ -185,6 +212,9 @@ simulations.
 - the pace (the mean round of each ruby);
 - visits per location and how often the action was carried out;
 - Guild cards played;
+- tiles: who got which, when, whether they were the first to take it, and the
+  win rate of each Great Mosque combination (only for routes recorded since the
+  tile field was added);
 - first moves;
 - the most common winning ruby mixes.
 
@@ -207,8 +237,9 @@ WebSocket `/ws` (JSON text messages):
 | ← | `{"type":"joined","game":ID,"token":T}` |
 | ← | `{"type":"lobby","game":ID,"players":n,"seats":[{name,connected}]}` |
 | ← | `{"type":"state","game":ID,"you":seat,"seats":[…],"state":{…}}`: the board as you may see it (your own hand only) |
-| ← | `{"type":"prompt","id":P,"seat":s,"text":…,"options":[{i,kind,label,value,loc?,loc2?}]}`: only to the player who must decide |
+| ← | `{"type":"prompt","id":P,"seat":s,"text":…,"can_undo":b,"options":[{i,kind,label,value,loc?,loc2?}]}`: only to the player who must decide |
 | → | `{"type":"choose","prompt":P,"option":i}` |
+| → | `{"type":"undo","prompt":P}`: take back your last choice this turn, when the prompt has `"can_undo":true`; the prompt you made it at comes again |
 | ← | `{"type":"error","message":…}` |
 
 `kind` is a category (`move`, `ruby`, `sell`, `skip`, `end_turn`, …), `loc`
@@ -274,6 +305,11 @@ in the engine.
 - **Prices that rise:** the Tavern ruby raises the price of the location you
   take it from. So do the Guild cards for the Palace, Gemstone Dealer and
   Coffee House.
+- **Rubies that run out:** the Sultan's Palace, the Gemstone Dealer and the
+  Coffee House have no rubies left once their last price has been paid (the
+  sixth Palace price, 23 coins, 10 coffee). After that, neither the
+  location, the Tavern, nor a card can take a ruby from them, and the board
+  shows "No rubies left".
 - **Guild cards:**
   - They are offered only when they would do something (for example, the
     goods for "red + green + yellow → 15 coins" are in hand).

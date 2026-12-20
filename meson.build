@@ -22,6 +22,7 @@ engine = static_library('cpengine',
   'src/engine/sim.c',
   'src/engine/planner.c',
   'src/bot/strategy.c',
+  'src/bot/wheelbarrow.c',
   include_directories: inc,
   dependencies: [glib, json])
 

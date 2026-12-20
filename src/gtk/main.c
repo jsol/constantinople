@@ -36,6 +36,7 @@ typedef struct {
   CpBoard *board;
   AdwBanner *banner;
   GtkLabel *prompt_label;
+  GtkWidget *undo_button;
   GtkWidget *waiting_box;
   GtkLabel *waiting_label;
   GtkWidget *filter_bar;
@@ -192,6 +193,36 @@ choose(App *a, int option)
 
 static void update_prompt(App *a);
 
+static gboolean
+can_undo(App *a)
+{
+  return a->prompt && num(a->prompt, "seat") == a->you &&
+         json_object_get_boolean_member_with_default(a->prompt, "can_undo", FALSE);
+}
+
+static void
+undo(App *a)
+{
+  if (!can_undo(a))
+    return;
+  cp_net_undo(a->net, num(a->prompt, "id"));
+  g_clear_pointer(&a->prompt, json_object_unref);
+  a->filter_loc = 0;
+  update_prompt(a);
+}
+
+static void
+on_undo_clicked(GtkButton *b, gpointer data)
+{
+  undo(data);
+}
+
+static void
+undo_action(GSimpleAction *action, GVariant *param, gpointer data)
+{
+  undo(data);
+}
+
 static void
 on_option_activated(AdwActionRow *row, gpointer data)
 {
@@ -258,6 +289,10 @@ update_prompt(App *a)
 
   gtk_widget_set_visible(GTK_WIDGET(a->options), mine);
   gtk_widget_set_visible(GTK_WIDGET(a->prompt_label), mine);
+  gtk_widget_set_visible(a->undo_button, can_undo(a));
+  GAction *undo_act = g_action_map_lookup_action(G_ACTION_MAP(a->app), "undo");
+  if (undo_act)
+    g_simple_action_set_enabled(G_SIMPLE_ACTION(undo_act), can_undo(a));
   gtk_widget_set_visible(a->waiting_box, !mine && !ended);
   gtk_widget_set_visible(a->filter_bar, mine && a->filter_loc > 0);
   cp_board_set_highlight(a->board, mine ? prompt_locations(a) : 0, a->filter_loc);
@@ -1037,7 +1072,26 @@ build_game_page(App *a)
   gtk_label_set_wrap(a->prompt_label, TRUE);
   gtk_label_set_xalign(a->prompt_label, 0);
   gtk_widget_add_css_class(GTK_WIDGET(a->prompt_label), "title-4");
-  gtk_box_append(GTK_BOX(prompt), GTK_WIDGET(a->prompt_label));
+  gtk_widget_set_hexpand(GTK_WIDGET(a->prompt_label), TRUE);
+  GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_box_append(GTK_BOX(head), GTK_WIDGET(a->prompt_label));
+  a->undo_button = gtk_button_new();
+  gtk_button_set_child(GTK_BUTTON(a->undo_button),
+                       adw_button_content_new());
+  adw_button_content_set_icon_name(ADW_BUTTON_CONTENT(gtk_button_get_child(GTK_BUTTON(a->undo_button))),
+                                   "edit-undo-symbolic");
+  adw_button_content_set_label(ADW_BUTTON_CONTENT(gtk_button_get_child(GTK_BUTTON(a->undo_button))),
+                               "_Undo");
+  adw_button_content_set_use_underline(ADW_BUTTON_CONTENT(gtk_button_get_child(GTK_BUTTON(a->undo_button))),
+                                       TRUE);
+  gtk_widget_set_tooltip_text(a->undo_button,
+                              "Take back your last choice (Ctrl+Z). Possible until dice, "
+                              "cards or another player's decision reveal something new.");
+  gtk_widget_set_valign(a->undo_button, GTK_ALIGN_START);
+  gtk_widget_set_visible(a->undo_button, FALSE);
+  g_signal_connect(a->undo_button, "clicked", G_CALLBACK(on_undo_clicked), a);
+  gtk_box_append(GTK_BOX(head), a->undo_button);
+  gtk_box_append(GTK_BOX(prompt), head);
 
   a->waiting_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
   gtk_box_append(GTK_BOX(a->waiting_box), adw_spinner_new());
@@ -1257,12 +1311,17 @@ activate(GApplication *gapp, gpointer data)
     { .name = "copy-id", .activate = copy_id_action },
     { .name = "about", .activate = show_about },
     { .name = "quit", .activate = quit_action },
+    { .name = "undo", .activate = undo_action },
   };
   g_action_map_add_action_entries(G_ACTION_MAP(gapp), actions, G_N_ELEMENTS(actions), a);
   const char *prefs_accels[] = { "<Control>comma", NULL };
   const char *quit_accels[] = { "<Control>q", NULL };
   gtk_application_set_accels_for_action(GTK_APPLICATION(gapp), "app.preferences", prefs_accels);
   gtk_application_set_accels_for_action(GTK_APPLICATION(gapp), "app.quit", quit_accels);
+  const char *undo_accels[] = { "<Control>z", NULL };
+  gtk_application_set_accels_for_action(GTK_APPLICATION(gapp), "app.undo", undo_accels);
+  g_simple_action_set_enabled(
+    G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(gapp), "undo")), FALSE);
 
   a->win = GTK_WINDOW(adw_application_window_new(GTK_APPLICATION(gapp)));
   gtk_window_set_title(a->win, "Constantinopel");

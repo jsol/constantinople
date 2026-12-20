@@ -15,9 +15,11 @@
  *   <- {"type":"joined", "game", "token"}
  *   <- {"type":"lobby", "game", "players", "seats":[{name, connected}]}
  *   <- {"type":"state", "game", "you", "seats", "state": {...}}
- *   <- {"type":"prompt", "id", "seat", "text", "options":[{i, kind, label,
- *                                                          value, loc?}]}
+ *   <- {"type":"prompt", "id", "seat", "text", "can_undo", "options":[{i, kind,
+ *                                                     label, value, loc?}]}
  *   -> {"type":"choose", "prompt": id, "option": i}
+ *   -> {"type":"undo", "prompt": id}   take back your last choice this turn
+ *      (when the prompt says "can_undo"); the earlier prompt comes again
  *   <- {"type":"error", "message"}
  *
  * Every game runs the rules engine in its own thread.  The engine blocks in
@@ -70,6 +72,7 @@ typedef struct {
   int prompt_seat;
   int prompt_id;
   int answered_id;
+  gboolean prompt_can_undo;
   gboolean ended;
   gboolean wants_plan[GAME_MAX_PLAYERS];
 } ServerGame;
@@ -284,6 +287,7 @@ snapshot(ServerGame *sg, Game *game, gboolean with_prompt)
   sg->prompt = prompt;
   sg->prompt_seat = with_prompt ? game_prompt_seat(game) : -1;
   sg->prompt_id = with_prompt ? game_prompt_id(game) : -1;
+  sg->prompt_can_undo = with_prompt && game_can_undo(game);
   sg->ended = game_is_over(game);
   g_mutex_unlock(&sg->lock);
 
@@ -303,7 +307,9 @@ io_choose(Game *game, int seat, gpointer data)
       g_thread_exit(NULL);
     }
     int option = r->option;
-    gboolean ok = r->prompt_id == id && option >= 0 && option < n;
+    gboolean ok = r->prompt_id == id &&
+                  ((option >= 0 && option < n) ||
+                   (option == GAME_CHOICE_UNDO && game_can_undo(game)));
     g_free(r);
     if (ok)
       return option;
@@ -487,10 +493,14 @@ handle_choose(SoupWebsocketConnection *conn, JsonObject *o)
     return;
   }
   int id = json_object_get_int_member_with_default(o, "prompt", -1);
-  int option = json_object_get_int_member_with_default(o, "option", -1);
+  gboolean undo = strcmp(json_object_get_string_member_with_default(o, "type", ""), "undo") == 0;
+  int option = undo ? GAME_CHOICE_UNDO
+                    : json_object_get_int_member_with_default(o, "option", -1);
+  if (!undo && option < 0)
+    option = -1; /* never mistaken for an undo */
   g_mutex_lock(&sg->lock);
   gboolean ok = sg->prompt && sg->prompt_seat == seat && sg->prompt_id == id &&
-                sg->answered_id != id;
+                sg->answered_id != id && (!undo || sg->prompt_can_undo);
   if (ok)
     sg->answered_id = id;
   g_mutex_unlock(&sg->lock);
@@ -523,7 +533,7 @@ on_message(SoupWebsocketConnection *conn, gint type, GBytes *message,
   const char *t = json_object_get_string_member_with_default(o, "type", "");
   if (strcmp(t, "join") == 0)
     handle_join(conn, o);
-  else if (strcmp(t, "choose") == 0)
+  else if (strcmp(t, "choose") == 0 || strcmp(t, "undo") == 0)
     handle_choose(conn, o);
   else
     send_error(conn, "Unknown message type.");

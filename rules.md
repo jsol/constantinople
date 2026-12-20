@@ -127,12 +127,14 @@ of players, and increases one step any time a player
 takes a ruby from this location.
 
 
-1. 1 blue + 1 red + 1 yellow + 1 green + 1 any (start 4-5 players)
-1. 2 blue + 1 red + 1 yellow + 1 green + 1 any (start 2-3 players)
+1. 1 blue + 1 red + 1 yellow + 1 green (start 4-5 players)
+1. 1 blue + 1 red + 1 yellow + 1 green + 1 any (start 2-3 players)
+1. 2 blue + 1 red + 1 yellow + 1 green + 1 any
 1. 2 blue + 2 red + 1 yellow + 1 green + 1 any
 1. 2 blue + 2 red + 1 yellow + 2 green + 1 any
 1. 2 blue + 2 red + 2 yellow + 2 green + 1 any
-1. 2 blue + 2 red + 2 yellow + 2 green + 2 any (The cost stays here)
+1. 2 blue + 2 red + 2 yellow + 2 green + 2 any
+1. No more rubies can be claimed from this location.
 
 ### Small mosque (14)
 Take a red or a green tile.
@@ -160,12 +162,13 @@ The yellow tile allows the player to pay 2 coins to imidiatly return an exclusiv
 
 ### Gemstone dealer (16)
 Pay a number of coins to take a ruby. The cost increases by 1 every time a player takes
-a ruby from this location. The price never exceeds 23 coins.
+a ruby from this location. Once a ruby has been bought for 23 coins the supply has run out.
 
 Starting price:
-4-5 players: 12.
-3 players: 14
-2 players: 15
+4-5 players: 12 (12 rubies in total)
+3 players: 14 (10 rubies in total)
+2 players: 15 (9 rubies in total)
+
 
 ### Roasting plant (17)
 The player chooses 1-3 of the following options:
@@ -195,7 +198,7 @@ Choose ONE of these 3 options:
   - Pay 4 coffee AND three yellow to take a ruby from the location 13, 16 or 20 (their cost does increase). The goods cost then alternate to 1 red, 1 blue and 1 greeen for the next time (then back to yellow, alternating every time this action is used).
 
 ### Coffee house (20)
-Pay a number of coffee to earn a ruby. The price starts at 6 coffee and increase by 1 any time a player takes a coffee from this location. The max cost is 10 coffee.
+Pay a number of coffee to earn a ruby. The price starts at 6 coffee and increase by 1 any time a player takes a coffee from this location. Once the ruby that costs 10 coffee has been bought, then the supply has run out.
 
 ## Encounters
 There are 4 different types of encounters. They are always resolved AFTER the location action,
