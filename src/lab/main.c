@@ -221,7 +221,7 @@ play(Table *t, guint32 seed)
                  : NULL;
     t->wb[i] = t->spec[i]->wheel ? wheel_new(t->spec[i]->wheel - 1) : NULL;
   }
-  GameOptions o = { TRUE, FALSE };
+  GameOptions o = { .fountain_center = TRUE, .gambling_apart = TRUE };
   Game *g = game_new(t->n, names, &o, seed);
   while (!game_is_over(g) && game_turn_number(g) / t->n <= MAX_ROUNDS)
     game_choose(g, lab_choose(g, game_prompt_seat(g), t));

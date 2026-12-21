@@ -31,7 +31,8 @@ void cp_net_set_token(CpNet *net, const char *token);
 typedef void (*CpNetCreated)(const char *game, const char *error, gpointer data);
 void cp_net_create_game(CpNet *net, const char *url, const char *server_secret,
                         const char *game_secret, int players,
-                        gboolean tile_placement, gboolean shared_assistant,
+                        gboolean fountain_center, gboolean gambling_apart,
+                        gboolean shared_assistant,
                         CpNetCreated done, gpointer data);
 
 G_END_DECLS

@@ -62,7 +62,10 @@ location has several options, the sidebar lists just those. **Undo** (or
 Ctrl+Z) takes back your last choice in your turn, one step at a time, until
 something new has come to light: a die roll, a card drawn, a new market
 sequence, or another player's decision. Other players see the board go back
-too. The client keeps
+too. When the game is over, **Save Log…** (in the game-over banner, the main
+menu, or Ctrl+S) saves the whole game as a text file: the final standings,
+then every event, turn by turn. The browser client has a **Save game log**
+button for the same. The client keeps
 your server address, name, seat tokens, game secrets and art settings in
 `~/.config/constantinople/client.ini` (readable only by you), and notifies you when it is your move
 while the window is in the background.
@@ -245,7 +248,7 @@ drops the first games, for example the early generations of an evolution.
 
 HTTP:
 
-- `POST /api/games` with `{"server_secret", "game_secret", "players": 2-5, "tile_placement": bool, "shared_assistant": bool}` returns `201 {"game": "ID"}`.
+- `POST /api/games` with `{"server_secret", "game_secret", "players": 2-5, "fountain_center": bool, "gambling_apart": bool, "shared_assistant": bool}` returns `201 {"game": "ID"}`.
 - `GET /api/games` lists the games.
 
 WebSocket `/ws` (JSON text messages):
@@ -260,6 +263,7 @@ WebSocket `/ws` (JSON text messages):
 | ← | `{"type":"prompt","id":P,"seat":s,"text":…,"can_undo":b,"options":[{i,kind,label,value,loc?,loc2?}]}`: only to the player who must decide |
 | → | `{"type":"choose","prompt":P,"option":i}` |
 | → | `{"type":"undo","prompt":P}`: take back your last choice this turn, when the prompt has `"can_undo":true`; the prompt you made it at comes again |
+| ← | `{"type":"log","game":ID,"lines":[…]}`: the whole game log, sent once the game is over (the state only carries the latest lines) |
 | ← | `{"type":"error","message":…}` |
 
 `kind` is a category (`move`, `ruby`, `sell`, `skip`, `end_turn`, …), `loc`

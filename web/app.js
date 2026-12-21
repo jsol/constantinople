@@ -33,6 +33,7 @@ const app = {
   seats: [],
   you: -1,
   prompt: null,
+  fullLog: null, // the whole game log, once the game is over
   filterLoc: 0,
   retry: 0,
 };
@@ -89,6 +90,7 @@ function handle(msg) {
   switch (msg.type) {
     case "joined":
       app.gameId = msg.game;
+      app.fullLog = null;
       app.token = msg.token;
       app.pendingJoin = null;
       localStorage.setItem("cp:" + msg.game, msg.token);
@@ -106,6 +108,10 @@ function handle(msg) {
       app.you = msg.you;
       if (app.state.waiting_for !== app.you) app.prompt = null;
       show("game");
+      render();
+      break;
+    case "log":
+      app.fullLog = msg.lines;
       render();
       break;
     case "prompt":
@@ -139,7 +145,8 @@ $("create-form").addEventListener("submit", async (ev) => {
     server_secret: f.get("server_secret"),
     game_secret: f.get("game_secret"),
     players: Number(f.get("players")),
-    tile_placement: f.get("tile_placement") === "on",
+    fountain_center: f.get("fountain_center") === "on",
+    gambling_apart: f.get("gambling_apart") === "on",
     shared_assistant: f.get("shared_assistant") === "on",
   };
   let res, data;
@@ -304,6 +311,8 @@ function renderPrompt(st) {
   if (st.ended) {
     const names = st.winners.map((w) => st.players[w].name).join(" and ");
     box.append(el("div", { class: "banner" }, `Game over: ${names} won!`));
+    if (app.fullLog)
+      box.append(el("button", { class: "option", onclick: saveLog }, "Save game log"));
     return;
   }
   if (st.last_round)
@@ -333,6 +342,31 @@ function renderPrompt(st) {
 
 function goodChip(name, text) {
   return el("span", { class: "good g-" + name, title: name }, el("i"), text);
+}
+
+/* The whole log as a text file: who played and how it ended, then every
+ * event. */
+function saveLog() {
+  const st = app.state;
+  const now = new Date();
+  const day = now.toISOString().slice(0, 10);
+  const lines = [`Constantinople game ${app.gameId}, saved ${now.toLocaleString()}`, ""];
+  lines.push("Final standings:");
+  st.players.forEach((p, i) => {
+    const won = st.winners.includes(i) ? " (winner)" : "";
+    lines.push(`  ${p.name}: ${p.rubies} rubies, ${p.coins} coins${won}`);
+  });
+  lines.push("");
+  app.fullLog.forEach((line, i) => {
+    if (line.startsWith("--") && i > 0) lines.push("");
+    lines.push(line);
+  });
+  const blob = new Blob([lines.join("\n") + "\n"], { type: "text/plain" });
+  const a = el("a", { href: URL.createObjectURL(blob), download: `constantinople-${app.gameId}-${day}.txt` });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 function renderPlayers(st) {

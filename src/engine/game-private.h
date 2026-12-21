@@ -9,7 +9,7 @@
 #define MAX_OPTS 256
 #define MAX_ASSISTANTS 32
 #define MAX_BARRIERS 1 /* there is a single barrier, which moves */
-#define LOG_KEEP 150
+#define LOG_KEEP 150 /* log lines in the state JSON */
 #define MAX_FRAMES 48
 #define RESOURCE_MAX 250
 #define RUBIES_TO_END 6

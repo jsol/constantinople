@@ -141,11 +141,6 @@ glog(Game *g, const char *fmt, ...)
   va_end(ap);
   g_ptr_array_add(g->log, s);
   g->log_seq++;
-  if (g->log->len > LOG_KEEP * 2) {
-    guint cut = g->log->len - LOG_KEEP;
-    g_ptr_array_remove_range(g->log, 0, cut);
-    g->turn_log_len = g->turn_log_len > cut ? g->turn_log_len - cut : 0;
-  }
 }
 
 void
@@ -1417,8 +1412,10 @@ placement_ok(Game *g)
 {
   int f = g->cell[L_FOUNTAIN];
   int fr = f / COLS, fc = f % COLS;
-  if (fr == 0 || fr == ROWS - 1 || fc == 0 || fc == COLS - 1)
+  if (g->opts.fountain_center && (fr == 0 || fr == ROWS - 1 || fc == 0 || fc == COLS - 1))
     return FALSE;
+  if (!g->opts.gambling_apart)
+    return TRUE;
   int a = g->cell[L_TEA_HOUSE], b = g->cell[L_BLACK_MARKET];
   int ar = a / COLS, ac = a % COLS, br = b / COLS, bc = b % COLS;
   if (ar == br || ac == bc)
@@ -1440,7 +1437,7 @@ setup_board(Game *g)
     }
     for (int c = 0; c < NLOC; c++)
       g->cell[g->board[c]] = c;
-    if (!g->opts.tile_placement || placement_ok(g))
+    if (placement_ok(g))
       return;
   }
 }
@@ -1802,6 +1799,13 @@ game_check_invariants(Game *g, GString *err)
     ok = FALSE;
   }
   return ok;
+}
+
+const char *const *
+game_log(Game *g, int *n)
+{
+  *n = g->log ? (int) g->log->len : 0;
+  return g->log ? (const char *const *) g->log->pdata : NULL;
 }
 
 const GameTurn *

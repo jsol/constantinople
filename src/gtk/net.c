@@ -323,8 +323,9 @@ created(GObject *source, GAsyncResult *res, gpointer data)
 
 void
 cp_net_create_game(CpNet *net, const char *url, const char *server_secret,
-                   const char *game_secret, int players, gboolean tile_placement,
-                   gboolean shared_assistant, CpNetCreated done, gpointer data)
+                   const char *game_secret, int players, gboolean fountain_center,
+                   gboolean gambling_apart, gboolean shared_assistant, CpNetCreated done,
+                   gpointer data)
 {
   char *base = trim_url(url);
   char *api = g_strconcat(base, "/api/games", NULL);
@@ -343,8 +344,10 @@ cp_net_create_game(CpNet *net, const char *url, const char *server_secret,
   json_builder_add_string_value(b, game_secret);
   json_builder_set_member_name(b, "players");
   json_builder_add_int_value(b, players);
-  json_builder_set_member_name(b, "tile_placement");
-  json_builder_add_boolean_value(b, tile_placement);
+  json_builder_set_member_name(b, "fountain_center");
+  json_builder_add_boolean_value(b, fountain_center);
+  json_builder_set_member_name(b, "gambling_apart");
+  json_builder_add_boolean_value(b, gambling_apart);
   json_builder_set_member_name(b, "shared_assistant");
   json_builder_add_boolean_value(b, shared_assistant);
   json_builder_end_object(b);

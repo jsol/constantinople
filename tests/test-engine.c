@@ -86,7 +86,7 @@ test_bot_games(void)
 {
   int total = 0, games = 0;
   for (guint32 seed = 1; seed <= 400; seed++) {
-    GameOptions o = { seed % 2, (seed / 2) % 2 };
+    GameOptions o = { seed % 2, seed % 2, (seed / 2) % 2 };
     total += play(seed, 2 + seed % 4, FALSE, &o);
     games++;
   }
@@ -99,7 +99,7 @@ test_random_games(void)
   /* Half-random play reaches odd corners of the rules that the greedy bot
    * avoids. */
   for (guint32 seed = 1000; seed < 1200; seed++) {
-    GameOptions o = { seed % 2, (seed / 2) % 2 };
+    GameOptions o = { seed % 2, seed % 2, (seed / 2) % 2 };
     play(seed, 2 + seed % 4, TRUE, &o);
   }
 }
@@ -186,7 +186,7 @@ test_undo_games(void)
   int undos = 0;
   for (guint32 seed = 2000; seed < 2040; seed++) {
     UndoCtx c = { g_rand_new_with_seed(seed), g_ptr_array_new_with_free_func(g_free), NULL, 0 };
-    GameOptions o = { seed % 2, (seed / 2) % 2 };
+    GameOptions o = { seed % 2, seed % 2, (seed / 2) % 2 };
     Game *g = game_new(2 + seed % 4, names, &o, seed);
     game_run(g, &undo_io, &c);
     g_assert_true(game_is_over(g));
@@ -281,7 +281,7 @@ test_planner_games(void)
       PlannerConfig cfg = { 1 + (i % 2), 6, 3000 };
       c.pl[i] = planner_new(&w, &cfg, seed * 10 + i);
     }
-    GameOptions o = { seed % 2, (seed / 2) % 2 };
+    GameOptions o = { seed % 2, seed % 2, (seed / 2) % 2 };
     Game *g = game_new(n, names, &o, seed);
     game_run(g, &plan_io, &c);
     g_assert_true(game_is_over(g));
@@ -385,7 +385,7 @@ test_golden_games(void)
       for (int i = 0; i < n; i++)
         r.pl[i] = planner_new(&w, &cfg, seed + 100 * i);
     }
-    GameOptions o = { tp, sa };
+    GameOptions o = { tp, tp, sa };
     Game *g = game_new(n, names, &o, seed);
     game_run(g, &gold_io, &r);
     if (r.n != ndec || fnv(r.choices->str) != choicehash || fnv(r.sigs->str) != sighash)
@@ -425,7 +425,7 @@ test_replay(void)
   static const char *const names[] = { "A", "B", "C", "D", "E" };
   for (guint32 seed = 3000; seed < 3020; seed++) {
     int np = 2 + seed % 4;
-    GameOptions o = { seed % 2, (seed / 2) % 2 };
+    GameOptions o = { seed % 2, seed % 2, (seed / 2) % 2 };
     Ctx c = { g_rand_new_with_seed(seed), TRUE, 0 };
     Game *g = game_new(np, names, &o, seed);
     game_run(g, &test_io, &c);
@@ -448,6 +448,47 @@ test_replay(void)
     game_free(g);
     g_rand_free(c.rng);
   }
+}
+
+/* Each setup rule holds on its own, and only when it is chosen. */
+static gboolean
+fountain_inside(Game *g)
+{
+  int c = game_location_cell(g, 7); /* the Fountain */
+  return c / 5 > 0 && c / 5 < 3 && c % 5 > 0 && c % 5 < 4;
+}
+
+static gboolean
+gambling_apart(Game *g)
+{
+  int a = game_location_cell(g, 9), b = game_location_cell(g, 8); /* Tea House, Black Market */
+  int ar = a / 5, ac = a % 5, br = b / 5, bc = b % 5;
+  return ar != br && ac != bc && ABS(ar - br) + ABS(ac - bc) > 2;
+}
+
+static void
+test_setup_options(void)
+{
+  static const char *const names[] = { "A", "B", "C" };
+  for (int fc = 0; fc < 2; fc++)
+    for (int ga = 0; ga < 2; ga++) {
+      GameOptions o = { fc, ga, FALSE };
+      int inside = 0, apart = 0, games = 400;
+      for (guint32 seed = 1; seed <= (guint32) games; seed++) {
+        Game *g = game_new(3, names, &o, seed);
+        inside += fountain_inside(g);
+        apart += gambling_apart(g);
+        game_free(g);
+      }
+      if (fc)
+        g_assert_cmpint(inside, ==, games);
+      else
+        g_assert_cmpint(inside, <, games);
+      if (ga)
+        g_assert_cmpint(apart, ==, games);
+      else
+        g_assert_cmpint(apart, <, games);
+    }
 }
 
 static void
@@ -478,6 +519,7 @@ main(int argc, char **argv)
   g_test_add_func("/engine/undo", test_undo_games);
   g_test_add_func("/engine/golden", test_golden_games);
   g_test_add_func("/engine/replay", test_replay);
+  g_test_add_func("/engine/setup-options", test_setup_options);
   g_test_add_func("/planner/weights-file", test_weights_file);
   g_test_add_func("/planner/games", test_planner_games);
   return g_test_run();

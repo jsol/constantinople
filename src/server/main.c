@@ -2,7 +2,9 @@
  *
  * HTTP
  *   POST /api/games  {"server_secret", "game_secret", "players": 2-5,
- *                     "tile_placement": bool, "shared_assistant": bool}
+ *                     "fountain_center": bool, "gambling_apart": bool,
+ *                     "shared_assistant": bool}
+ *                    ("tile_placement": true stands for the first two)
  *                    -> 201 {"game": "<id>"}
  *   GET  /api/games  -> [{"id", "players", "joined", "started", "ended"}]
  *   GET  /           the browser client (embedded resources)
@@ -20,6 +22,8 @@
  *   -> {"type":"choose", "prompt": id, "option": i}
  *   -> {"type":"undo", "prompt": id}   take back your last choice this turn
  *      (when the prompt says "can_undo"); the earlier prompt comes again
+ *   <- {"type":"log", "game", "lines": [...]}   the whole game log, once
+ *      the game is over
  *   <- {"type":"error", "message"}
  *
  * Everything runs on the main loop: an answer is handed to the rules engine
@@ -60,6 +64,7 @@ typedef struct {
   /* What the players are sent, as of the last decision. */
   char *state[GAME_MAX_PLAYERS];
   char *prompt;
+  char *log; /* the whole game log, once the game is over */
   int prompt_seat;
   int prompt_id;
   gboolean prompt_can_undo;
@@ -91,6 +96,7 @@ sg_unref(gpointer data)
     g_free(sg->state[i]);
   }
   g_free(sg->prompt);
+  g_free(sg->log);
   game_free(sg->game);
   g_free(sg->id);
   g_free(sg->secret);
@@ -224,6 +230,8 @@ broadcast(ServerGame *sg)
     g_free(s);
     if (sg->prompt && sg->prompt_seat == i)
       send_json(sg->seats[i].conn, sg->prompt);
+    if (sg->log)
+      send_json(sg->seats[i].conn, sg->log);
   }
 }
 
@@ -265,8 +273,25 @@ update(ServerGame *sg)
   sg->prompt_seat = with_prompt ? game_prompt_seat(game) : -1;
   sg->prompt_id = with_prompt ? game_prompt_id(game) : -1;
   sg->prompt_can_undo = with_prompt && game_can_undo(game);
-  if (!sg->ended && game_is_over(game))
+  if (!sg->ended && game_is_over(game)) {
     g_message("game %s is over", sg->id);
+    JsonBuilder *b = json_builder_new();
+    json_builder_begin_object(b);
+    json_builder_set_member_name(b, "type");
+    json_builder_add_string_value(b, "log");
+    json_builder_set_member_name(b, "game");
+    json_builder_add_string_value(b, sg->id);
+    json_builder_set_member_name(b, "lines");
+    json_builder_begin_array(b);
+    int n;
+    const char *const *lines = game_log(game, &n);
+    for (int i = 0; i < n; i++)
+      json_builder_add_string_value(b, lines[i]);
+    json_builder_end_array(b);
+    json_builder_end_object(b);
+    sg->log = node_to_string(json_builder_get_root(b));
+    g_object_unref(b);
+  }
   sg->ended = game_is_over(game);
   broadcast(sg);
 }
@@ -549,8 +574,11 @@ create_game(SoupServerMessage *msg)
     sg->id = new_game_id();
     sg->secret = g_strdup(gs);
     sg->nplayers = n;
-    sg->opts.tile_placement =
-      json_object_get_boolean_member_with_default(o, "tile_placement", FALSE);
+    gboolean tiles = json_object_get_boolean_member_with_default(o, "tile_placement", FALSE);
+    sg->opts.fountain_center =
+      json_object_get_boolean_member_with_default(o, "fountain_center", tiles);
+    sg->opts.gambling_apart =
+      json_object_get_boolean_member_with_default(o, "gambling_apart", tiles);
     sg->opts.shared_assistant =
       json_object_get_boolean_member_with_default(o, "shared_assistant", FALSE);
     sg->prompt_seat = -1;

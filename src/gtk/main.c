@@ -20,7 +20,7 @@ typedef struct {
   GtkEditable *url_row, *name_row, *game_row, *secret_row;
   GtkEditable *server_secret_row, *new_secret_row;
   AdwSpinRow *players_row;
-  AdwSwitchRow *tiles_row, *shared_row;
+  AdwSwitchRow *fountain_row, *apart_row, *shared_row;
 
   /* Lobby page. */
   AdwStatusPage *lobby_status;
@@ -65,6 +65,7 @@ typedef struct {
   JsonArray *seats;
   int you;
   JsonObject *prompt;
+  JsonArray *full_log; /* the whole game log, once the game is over */
   int filter_loc;
   gint64 log_seq;
   gboolean in_game;
@@ -530,6 +531,100 @@ update_banner(App *a)
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* Saving the game log                                                  */
+
+static void
+set_log_available(App *a)
+{
+  gboolean have = a->full_log != NULL;
+  GAction *act = g_action_map_lookup_action(G_ACTION_MAP(a->app), "save-log");
+  if (act)
+    g_simple_action_set_enabled(G_SIMPLE_ACTION(act), have);
+  if (a->banner)
+    adw_banner_set_button_label(a->banner, have ? "Save Log…" : NULL);
+}
+
+/* The log as a text file: who played and how it ended, then every event. */
+static char *
+log_text(App *a)
+{
+  GString *s = g_string_new(NULL);
+  GDateTime *now = g_date_time_new_now_local();
+  char *date = g_date_time_format(now, "%Y-%m-%d %H:%M");
+  g_string_append_printf(s, "Constantinople game %s, saved %s\n\n", a->game_id ? a->game_id : "",
+                         date);
+  JsonArray *players = a->state ? json_object_get_array_member(a->state, "players") : NULL;
+  JsonArray *winners = a->state ? json_object_get_array_member(a->state, "winners") : NULL;
+  if (players) {
+    g_string_append(s, "Final standings:\n");
+    for (guint i = 0; i < json_array_get_length(players); i++) {
+      JsonObject *p = json_array_get_object_element(players, i);
+      gboolean won = FALSE;
+      for (guint k = 0; winners && k < json_array_get_length(winners); k++)
+        won |= json_array_get_int_element(winners, k) == (gint64) i;
+      g_string_append_printf(s, "  %s: %d rubies, %d coins%s\n", str(p, "name"),
+                             (int) num(p, "rubies"), (int) num(p, "coins"),
+                             won ? " (winner)" : "");
+    }
+    g_string_append(s, "\n");
+  }
+  for (guint i = 0; i < json_array_get_length(a->full_log); i++) {
+    const char *line = json_array_get_string_element(a->full_log, i);
+    if (g_str_has_prefix(line, "--") && i > 0)
+      g_string_append(s, "\n");
+    g_string_append_printf(s, "%s\n", line);
+  }
+  g_free(date);
+  g_date_time_unref(now);
+  return g_string_free(s, FALSE);
+}
+
+static void
+on_log_saved(GObject *source, GAsyncResult *res, gpointer data)
+{
+  App *a = data;
+  GError *err = NULL;
+  GFile *file = gtk_file_dialog_save_finish(GTK_FILE_DIALOG(source), res, &err);
+  if (!file) {
+    if (!g_error_matches(err, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED))
+      toast(a, err->message);
+    g_clear_error(&err);
+    return;
+  }
+  char *text = log_text(a);
+  if (g_file_replace_contents(file, text, strlen(text), NULL, FALSE, G_FILE_CREATE_NONE, NULL,
+                              NULL, &err)) {
+    toast(a, "Game log saved");
+  } else {
+    char *m = g_strdup_printf("Could not save the log: %s", err->message);
+    toast(a, m);
+    g_free(m);
+    g_clear_error(&err);
+  }
+  g_free(text);
+  g_object_unref(file);
+}
+
+static void
+save_log_action(GSimpleAction *act, GVariant *param, gpointer data)
+{
+  App *a = data;
+  if (!a->full_log)
+    return;
+  GtkFileDialog *d = gtk_file_dialog_new();
+  gtk_file_dialog_set_title(d, "Save Game Log");
+  GDateTime *now = g_date_time_new_now_local();
+  char *day = g_date_time_format(now, "%Y-%m-%d");
+  char *name = g_strdup_printf("constantinople-%s-%s.txt", a->game_id ? a->game_id : "game", day);
+  gtk_file_dialog_set_initial_name(d, name);
+  gtk_file_dialog_save(d, a->win, NULL, on_log_saved, a);
+  g_object_unref(d);
+  g_free(name);
+  g_free(day);
+  g_date_time_unref(now);
+}
+
 static void
 update_game(App *a)
 {
@@ -730,6 +825,11 @@ on_message(JsonObject *msg, gpointer data)
     a->filter_loc = 0;
     update_prompt(a);
     notify_turn(a);
+  } else if (strcmp(type, "log") == 0) {
+    JsonArray *lines = json_object_get_array_member(msg, "lines");
+    g_clear_pointer(&a->full_log, json_array_unref);
+    a->full_log = lines ? json_array_ref(lines) : NULL;
+    set_log_available(a);
   } else if (strcmp(type, "error") == 0) {
     const char *m = str(msg, "message");
     toast(a, m);
@@ -798,6 +898,8 @@ start_join(App *a, const char *game, const char *secret)
   a->in_game = FALSE;
   g_clear_pointer(&a->state, json_object_unref);
   g_clear_pointer(&a->prompt, json_object_unref);
+  g_clear_pointer(&a->full_log, json_array_unref);
+  set_log_available(a);
   a->log_seq = -1;
   /* With a token we get our old seat back; otherwise we take a new one. */
   cp_net_join(a->net, url, upper, token, token ? NULL : secret, name);
@@ -857,7 +959,8 @@ on_create(GtkWidget *w, gpointer data)
     c->a = a;
     c->secret = g_strdup(gs);
     cp_net_create_game(a->net, url, ss, gs, (int) adw_spin_row_get_value(a->players_row),
-                       adw_switch_row_get_active(a->tiles_row),
+                       adw_switch_row_get_active(a->fountain_row),
+                       adw_switch_row_get_active(a->apart_row),
                        adw_switch_row_get_active(a->shared_row), on_created, c);
   }
   g_free(url);
@@ -925,14 +1028,23 @@ build_connect_page(App *a)
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(a->players_row), "Players");
   adw_spin_row_set_value(a->players_row, 3);
   adw_preferences_group_add(create, GTK_WIDGET(a->players_row));
-  a->tiles_row = ADW_SWITCH_ROW(adw_switch_row_new());
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(a->tiles_row), "Tile placement rule");
-  adw_action_row_set_subtitle(ADW_ACTION_ROW(a->tiles_row),
-    "Fountain off the border, Tea House and Black Market apart");
-  adw_switch_row_set_active(a->tiles_row, TRUE);
-  adw_preferences_group_add(create, GTK_WIDGET(a->tiles_row));
+  a->fountain_row = ADW_SWITCH_ROW(adw_switch_row_new());
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(a->fountain_row), "Fountain off the border");
+  adw_action_row_set_subtitle(ADW_ACTION_ROW(a->fountain_row),
+    "The Fountain is placed on one of the six inner tiles");
+  adw_switch_row_set_active(a->fountain_row, TRUE);
+  adw_preferences_group_add(create, GTK_WIDGET(a->fountain_row));
+  a->apart_row = ADW_SWITCH_ROW(adw_switch_row_new());
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(a->apart_row),
+                                "Tea House and Black Market apart");
+  adw_action_row_set_subtitle(ADW_ACTION_ROW(a->apart_row),
+    "Not within one move of each other: 3+ steps, and not in a straight line");
+  adw_switch_row_set_active(a->apart_row, TRUE);
+  adw_preferences_group_add(create, GTK_WIDGET(a->apart_row));
   a->shared_row = ADW_SWITCH_ROW(adw_switch_row_new());
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(a->shared_row), "Shared first assistant");
+  adw_action_row_set_subtitle(ADW_ACTION_ROW(a->shared_row),
+    "Each player's first placed assistant can be used by anyone");
   adw_preferences_group_add(create, GTK_WIDGET(a->shared_row));
   add_button_row(create, "Create and Join", G_CALLBACK(on_create), a);
   adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), create);
@@ -950,6 +1062,8 @@ on_leave(GtkWidget *w, gpointer data)
   a->in_game = FALSE;
   g_clear_pointer(&a->state, json_object_unref);
   g_clear_pointer(&a->prompt, json_object_unref);
+  g_clear_pointer(&a->full_log, json_array_unref);
+  set_log_available(a);
   set_subtitle(a, FALSE);
   show_page(a, "connect");
 }
@@ -1051,6 +1165,7 @@ build_game_page(App *a)
   /* Content: banner + board. */
   GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   a->banner = ADW_BANNER(adw_banner_new(""));
+  gtk_actionable_set_action_name(GTK_ACTIONABLE(a->banner), "app.save-log");
   gtk_box_append(GTK_BOX(content), GTK_WIDGET(a->banner));
   a->board = CP_BOARD(cp_board_new());
   gtk_widget_set_margin_start(GTK_WIDGET(a->board), 6);
@@ -1265,7 +1380,7 @@ show_about(GSimpleAction *act, GVariant *param, gpointer data)
   App *a = data;
   AdwDialog *d = adw_about_dialog_new();
   adw_about_dialog_set_application_name(ADW_ABOUT_DIALOG(d), "Constantinople");
-  adw_about_dialog_set_application_icon(ADW_ABOUT_DIALOG(d), "applications-games-symbolic");
+  adw_about_dialog_set_application_icon(ADW_ABOUT_DIALOG(d), APP_ID);
   adw_about_dialog_set_version(ADW_ABOUT_DIALOG(d), "0.1.0");
   adw_about_dialog_set_comments(ADW_ABOUT_DIALOG(d),
                                 "A client for the Constantinople board game server.");
@@ -1312,6 +1427,7 @@ activate(GApplication *gapp, gpointer data)
     { .name = "about", .activate = show_about },
     { .name = "quit", .activate = quit_action },
     { .name = "undo", .activate = undo_action },
+    { .name = "save-log", .activate = save_log_action },
   };
   g_action_map_add_action_entries(G_ACTION_MAP(gapp), actions, G_N_ELEMENTS(actions), a);
   const char *prefs_accels[] = { "<Control>comma", NULL };
@@ -1322,6 +1438,10 @@ activate(GApplication *gapp, gpointer data)
   gtk_application_set_accels_for_action(GTK_APPLICATION(gapp), "app.undo", undo_accels);
   g_simple_action_set_enabled(
     G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(gapp), "undo")), FALSE);
+  g_simple_action_set_enabled(
+    G_SIMPLE_ACTION(g_action_map_lookup_action(G_ACTION_MAP(gapp), "save-log")), FALSE);
+  const char *save_accels[] = { "<Control>s", NULL };
+  gtk_application_set_accels_for_action(GTK_APPLICATION(gapp), "app.save-log", save_accels);
 
   a->win = GTK_WINDOW(adw_application_window_new(GTK_APPLICATION(gapp)));
   gtk_window_set_title(a->win, "Constantinople");
@@ -1335,6 +1455,7 @@ activate(GApplication *gapp, gpointer data)
   GMenu *menu = g_menu_new();
   g_menu_append(menu, "_Preferences", "app.preferences");
   g_menu_append(menu, "_Copy Game Id", "app.copy-id");
+  g_menu_append(menu, "_Save Game Log…", "app.save-log");
   g_menu_append(menu, "_Leave Game", "app.leave");
   g_menu_append(menu, "_About Constantinople", "app.about");
   GtkWidget *menu_button = gtk_menu_button_new();

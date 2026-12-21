@@ -23,8 +23,10 @@ G_BEGIN_DECLS
 typedef struct Game Game;
 
 typedef struct {
-  /* Optional rule: Tea House / Black Market apart, Fountain not on border. */
-  gboolean tile_placement;
+  /* Optional setup rules, each on its own. */
+  gboolean fountain_center; /* the Fountain is not on the border */
+  gboolean gambling_apart;  /* the Tea House and Black Market are not within
+                             * one move (1-2 steps or a straight line) */
   /* Optional rule: each player's first placed assistant is shared. */
   gboolean shared_assistant;
 } GameOptions;
@@ -77,6 +79,10 @@ int game_prompt_n(Game *game);
 const char *game_prompt_kind(Game *game, int i);
 const char *game_prompt_label(Game *game, int i);
 int game_prompt_value(Game *game, int i);
+
+/* The whole game log, one line per event, oldest first (the state JSON
+ * only carries the latest lines). */
+const char *const *game_log(Game *game, int *n);
 
 /* JSON snapshots.  seat is the viewer (-1: spectator, hides all hands). */
 char *game_state_json(Game *game, int seat);

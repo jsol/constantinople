@@ -23,7 +23,7 @@ static char *opt_name = "Bot";
 static int opt_count = 1;
 static int opt_create = 0;
 static int opt_delay = 300;
-static gboolean opt_tiles = FALSE, opt_shared = FALSE;
+static gboolean opt_tiles = FALSE, opt_fountain = FALSE, opt_apart = FALSE, opt_shared = FALSE;
 static int opt_depth = 2, opt_beam = 8, opt_budget = 20000;
 static char *opt_weights = NULL;
 static Weights weights;
@@ -316,8 +316,10 @@ create_game(void)
   json_builder_add_string_value(b, opt_secret);
   json_builder_set_member_name(b, "players");
   json_builder_add_int_value(b, opt_create);
-  json_builder_set_member_name(b, "tile_placement");
-  json_builder_add_boolean_value(b, opt_tiles);
+  json_builder_set_member_name(b, "fountain_center");
+  json_builder_add_boolean_value(b, opt_fountain || opt_tiles);
+  json_builder_set_member_name(b, "gambling_apart");
+  json_builder_add_boolean_value(b, opt_apart || opt_tiles);
   json_builder_set_member_name(b, "shared_assistant");
   json_builder_add_boolean_value(b, opt_shared);
   json_builder_end_object(b);
@@ -348,8 +350,12 @@ main(int argc, char **argv)
       "Create a game for this many players first", "PLAYERS" },
     { "server-secret", 'S', 0, G_OPTION_ARG_STRING, &opt_server_secret,
       "Server secret, needed with --create (or $CONSTANTINOPLE_SECRET)", "SECRET" },
+    { "fountain-center", 0, 0, G_OPTION_ARG_NONE, &opt_fountain,
+      "With --create: the Fountain is not on the border", NULL },
+    { "gambling-apart", 0, 0, G_OPTION_ARG_NONE, &opt_apart,
+      "With --create: the Tea House and Black Market are not within one move", NULL },
     { "tile-placement", 0, 0, G_OPTION_ARG_NONE, &opt_tiles,
-      "With --create: optional tile placement rule", NULL },
+      "With --create: both of the above", NULL },
     { "shared-assistant", 0, 0, G_OPTION_ARG_NONE, &opt_shared,
       "With --create: optional shared assistant rule", NULL },
     { "depth", 0, 0, G_OPTION_ARG_INT, &opt_depth,

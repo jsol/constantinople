@@ -6,8 +6,9 @@
 #include <json-glib/json-glib.h>
 #include <string.h>
 
-/* Version 2: the position at the decision itself (the procedure stack). */
-#define PLANNING_VERSION 2
+/* Version 2: the position at the decision itself (the procedure stack).
+ * Version 3: the setup rules each on their own. */
+#define PLANNING_VERSION 3
 #define FRAME_INTS 9
 
 static void
@@ -204,7 +205,8 @@ game_planning_json(Game *real)
   int_member(b, "version", PLANNING_VERSION);
   int_member(b, "n", g->n);
   int_member(b, "seat", g->planner_seat);
-  int_member(b, "tile_placement", g->opts.tile_placement);
+  int_member(b, "fountain_center", g->opts.fountain_center);
+  int_member(b, "gambling_apart", g->opts.gambling_apart);
   int_member(b, "shared_assistant", g->opts.shared_assistant);
   int_array(b, "board", g->board, NLOC);
 
@@ -477,7 +479,8 @@ game_planning_from_json(const char *json, GError **error)
   rd_int(&r, o, "version", PLANNING_VERSION, PLANNING_VERSION);
   g->n = rd_int(&r, o, "n", GAME_MIN_PLAYERS, GAME_MAX_PLAYERS);
   int seat = rd_int(&r, o, "seat", 0, g->n - 1);
-  g->opts.tile_placement = rd_int(&r, o, "tile_placement", 0, 1);
+  g->opts.fountain_center = rd_int(&r, o, "fountain_center", 0, 1);
+  g->opts.gambling_apart = rd_int(&r, o, "gambling_apart", 0, 1);
   g->opts.shared_assistant = rd_int(&r, o, "shared_assistant", 0, 1);
   if (rd_ints(&r, o, "board", g->board, NLOC, NULL, 1, NLOC) != NLOC && r.ok) {
     r.ok = FALSE;
