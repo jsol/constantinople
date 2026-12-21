@@ -1381,7 +1381,7 @@ show_about(GSimpleAction *act, GVariant *param, gpointer data)
   AdwDialog *d = adw_about_dialog_new();
   adw_about_dialog_set_application_name(ADW_ABOUT_DIALOG(d), "Constantinople");
   adw_about_dialog_set_application_icon(ADW_ABOUT_DIALOG(d), APP_ID);
-  adw_about_dialog_set_version(ADW_ABOUT_DIALOG(d), "0.1.0");
+  adw_about_dialog_set_version(ADW_ABOUT_DIALOG(d), CP_VERSION);
   adw_about_dialog_set_comments(ADW_ABOUT_DIALOG(d),
                                 "A client for the Constantinople board game server.");
   adw_dialog_present(d, GTK_WIDGET(a->win));

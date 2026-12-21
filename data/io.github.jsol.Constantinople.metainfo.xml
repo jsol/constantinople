@@ -23,6 +23,12 @@
     <category>BoardGame</category>
   </categories>
   <releases>
+    <release version="0.2.0" date="2026-12-21">
+      <description>
+        <p>Each optional setup rule is its own choice, the whole game log can be saved
+        when a game is over, and ties are broken on goods and Caravansery cards.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-20"/>
   </releases>
 </component>

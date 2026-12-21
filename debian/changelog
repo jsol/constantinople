@@ -1,3 +1,13 @@
+constantinople (0.2.0) unstable; urgency=medium
+
+  * Each optional setup rule is its own choice: the Fountain off the border,
+    the Tea House and Black Market apart, the shared first assistant.
+  * Save the whole game log as a text file when a game is over (GTK client
+    and browser client).
+  * Break ties on goods, then on Caravansery cards left.
+
+ -- Jens Olsson <jens@rootsy.nu>  Mon, 21 Dec 2026 00:23:55 +0000
+
 constantinople (0.1.0) unstable; urgency=medium
 
   * First packaged release: GTK client with desktop entry and icon, game

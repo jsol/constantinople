@@ -1,9 +1,10 @@
 project('constantinople', 'c',
-  version: '0.1.0',
+  version: '0.2.0',
   meson_version: '>= 0.60',
   default_options: ['warning_level=2', 'c_std=gnu11'])
 
 add_project_arguments('-Wno-unused-parameter', language: 'c')
+add_project_arguments('-DCP_VERSION="@0@"'.format(meson.project_version()), language: 'c')
 
 glib = dependency('glib-2.0', version: '>= 2.74')
 gio = dependency('gio-2.0')
