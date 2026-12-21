@@ -343,6 +343,9 @@ in the engine.
 - **Shared assistant (optional rule):** any merchant may pick up another
   player's shared assistant instead of leaving one. The Fountain and the yellow
   tile only return your exclusive assistants.
+- **Assistants are a stack:** the assistant that came to your merchant last
+  is the one you leave next, so you cannot choose when to use a shared
+  assistant you carry. The button says when the one on top is shared.
 
 **End of game**
 

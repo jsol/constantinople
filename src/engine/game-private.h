@@ -231,6 +231,8 @@ typedef struct {
   int holder; /* player whose merchant carries it (when loc == 0) */
   int loc;    /* location it is placed on, 0 = with a merchant */
   gboolean exclusive;
+  int seq;    /* when it came to its merchant: a merchant's assistants are a
+               * stack, and the one that came last is left first */
 } Assistant;
 
 typedef struct {
@@ -290,6 +292,7 @@ struct Game {
   /* Where the rules are: the procedure stack. */
   Frame stack[MAX_FRAMES];
   int depth;
+  int asst_seq; /* Assistant.seq of the latest one to come to a merchant */
   int answer; /* for the top frame's prompt, -1: none yet */
   int ret;    /* result of the procedure that just finished */
 
@@ -402,6 +405,8 @@ gboolean draw_guild(Game *g, int pi);
 void send_cousin_home(Game *g, int pi);
 int exclusive_on_board(Game *g, int pi);
 void add_assistant(Game *g, int pi);
+void hold_assistant(Game *g, int i, int pi);
+int top_assistant(Game *g, int pi);
 
 /* actions.c */
 void extend_wheelbarrow(Game *g, int pi);

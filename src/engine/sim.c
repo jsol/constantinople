@@ -7,8 +7,9 @@
 #include <string.h>
 
 /* Version 2: the position at the decision itself (the procedure stack).
- * Version 3: the setup rules each on their own. */
-#define PLANNING_VERSION 3
+ * Version 3: the setup rules each on their own.
+ * Version 4: assistants carry their place in the merchant's stack. */
+#define PLANNING_VERSION 4
 #define FRAME_INTS 9
 
 static void
@@ -115,6 +116,8 @@ game_sim_hash(Game *g)
     fnv_int(&f, g->asst[i].loc);
     fnv_int(&f, g->asst[i].exclusive);
   }
+  for (int i = 0; i < g->n; i++)
+    fnv_int(&f, top_assistant(g, i)); /* which one is left next */
   for (int i = 0; i < g->nbar; i++)
     fnv_int(&f, g->bar[i].ca * 1000 + g->bar[i].cb * 10 + g->bar[i].owner);
   for (int e = 0; e < NENC; e++)
@@ -233,10 +236,10 @@ game_planning_json(Game *real)
   json_builder_set_member_name(b, "assistants");
   json_builder_begin_array(b);
   for (int i = 0; i < g->nasst; i++) {
-    int v[4] = { g->asst[i].owner, g->asst[i].holder, g->asst[i].loc,
-                 g->asst[i].exclusive };
+    int v[5] = { g->asst[i].owner, g->asst[i].holder, g->asst[i].loc,
+                 g->asst[i].exclusive, g->asst[i].seq };
     json_builder_begin_array(b);
-    for (int k = 0; k < 4; k++)
+    for (int k = 0; k < 5; k++)
       json_builder_add_int_value(b, v[k]);
     json_builder_end_array(b);
   }
@@ -538,16 +541,16 @@ game_planning_from_json(const char *json, GError **error)
     r.ok = FALSE;
   for (guint i = 0; r.ok && i < json_array_get_length(asst); i++) {
     JsonNode *an = json_array_get_element(asst, i);
-    int v[4];
+    int v[5];
     if (!JSON_NODE_HOLDS_ARRAY(an) ||
-        json_array_get_length(json_node_get_array(an)) != 4) {
+        json_array_get_length(json_node_get_array(an)) != 5) {
       r.ok = FALSE;
       break;
     }
     JsonArray *aa = json_node_get_array(an);
-    for (int k = 0; k < 4; k++)
+    for (int k = 0; k < 5; k++)
       v[k] = json_array_get_int_element(aa, k);
-    if (v[0] < 0 || v[0] >= g->n || v[1] < -1 || v[1] >= g->n || v[2] < 0 ||
+    if (v[4] < 0 || v[0] < 0 || v[0] >= g->n || v[1] < -1 || v[1] >= g->n || v[2] < 0 ||
         v[2] > NLOC || (v[2] == 0 && v[1] < 0)) {
       r.ok = FALSE;
       break;
@@ -557,6 +560,8 @@ game_planning_from_json(const char *json, GError **error)
     a->holder = v[1];
     a->loc = v[2];
     a->exclusive = v[3] != 0;
+    a->seq = v[4];
+    g->asst_seq = MAX(g->asst_seq, a->seq);
   }
 
   JsonArray *bars = r.ok ? json_object_get_array_member(o, "barriers") : NULL;

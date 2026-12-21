@@ -358,6 +358,8 @@ gold_choose(Game *g, int seat, gpointer data)
 
 static const GameIO gold_io = { .choose = gold_choose };
 
+/* When a rule changes on purpose, CP_GOLDEN_RECORD=FILE writes the games as
+ * they are played now, in the same format, instead of comparing them. */
 static void
 test_golden_games(void)
 {
@@ -366,10 +368,15 @@ test_golden_games(void)
   char *text;
   g_assert_true(g_file_get_contents(path, &text, NULL, NULL));
   char **lines = g_strsplit(text, "\n", -1);
+  const char *record = g_getenv("CP_GOLDEN_RECORD");
+  GString *out = g_string_new(NULL);
   int games = 0;
   for (char **l = lines; *l; l++) {
-    if (!**l || **l == '#')
+    if (!**l || **l == '#') {
+      if (**l)
+        g_string_append_printf(out, "%s\n", *l);
       continue;
+    }
     char kind[16];
     int n, tp, sa, depth, ndec, turns, used;
     guint32 seed, sighash, choicehash, winners;
@@ -388,14 +395,24 @@ test_golden_games(void)
     GameOptions o = { tp, tp, sa };
     Game *g = game_new(n, names, &o, seed);
     game_run(g, &gold_io, &r);
-    if (r.n != ndec || fnv(r.choices->str) != choicehash || fnv(r.sigs->str) != sighash)
+    if (record) {
+      g_string_append_printf(out, "%s %d %u %d %d %d %d %u %u %d %u", kind, n, seed, tp, sa, depth,
+                             r.n, fnv(r.sigs->str), fnv(r.choices->str), game_turn_number(g),
+                             game_winners(g));
+      for (int s = -1; s < n; s++) {
+        char *st = game_state_json(g, s);
+        g_string_append_printf(out, " %u", fnv(st));
+        g_free(st);
+      }
+      g_string_append_c(out, '\n');
+    } else if (r.n != ndec || fnv(r.choices->str) != choicehash || fnv(r.sigs->str) != sighash)
       g_error("game %s %u: %d decisions, choices %s, positions %s", kind, seed, r.n,
               fnv(r.choices->str) == choicehash ? "same" : "differ",
               fnv(r.sigs->str) == sighash ? "same" : "differ");
-    g_assert_cmpint(game_turn_number(g), ==, turns);
-    g_assert_cmpuint(game_winners(g), ==, winners);
+    g_assert_true(record || game_turn_number(g) == turns);
+    g_assert_true(record || game_winners(g) == winners);
     const char *rest = *l + used;
-    for (int s = -1; s < n; s++) {
+    for (int s = -1; s < n && !record; s++) {
       char *st = game_state_json(g, s), *end;
       guint32 want = strtoul(rest, &end, 10);
       g_assert_true(end != rest);
@@ -412,6 +429,9 @@ test_golden_games(void)
     g_rand_free(r.rng);
   }
   g_assert_cmpint(games, ==, 130);
+  if (record)
+    g_assert_true(g_file_set_contents(record, out->str, -1, NULL));
+  g_string_free(out, TRUE);
   g_strfreev(lines);
   g_free(text);
   g_free(path);
@@ -535,6 +555,58 @@ test_tiebreak(void)
   g_assert_cmpuint(winners_of(tie), ==, (1u << 0) | (1u << 1));
 }
 
+/* A merchant's assistants are a stack: the one that came last is left
+ * first, and the player never chooses which.  The prompt says when it is a
+ * shared one. */
+typedef struct {
+  GRand *rng;
+  int drops, shared_drops;
+} StackCtx;
+
+static int
+stack_choose(Game *g, int seat, gpointer data)
+{
+  StackCtx *c = data;
+  int n = game_prompt_n(g), drops = 0, drop = -1;
+  for (int i = 0; i < n; i++)
+    if (strcmp(game_prompt_kind(g, i), "drop") == 0) {
+      drops++;
+      drop = i;
+    }
+  g_assert_cmpint(drops, <=, 1);
+  if (drop >= 0) {
+    /* The newest assistant with the merchant. */
+    int top = -1;
+    for (int i = 0; i < g->nasst; i++)
+      if (g->asst[i].loc == 0 && g->asst[i].holder == seat &&
+          (top < 0 || g->asst[i].seq > g->asst[top].seq))
+        top = i;
+    g_assert_cmpint(top, >=, 0);
+    gboolean says_shared = strstr(game_prompt_label(g, drop), "shared assistant here") != NULL;
+    g_assert_cmpint(says_shared, ==, !g->asst[top].exclusive);
+    c->drops++;
+    c->shared_drops += says_shared;
+  }
+  return g_rand_int_range(c->rng, 0, n);
+}
+
+static void
+test_assistant_stack(void)
+{
+  static const char *const names[] = { "A", "B", "C", "D" };
+  static const GameIO io = { .choose = stack_choose };
+  StackCtx c = { g_rand_new_with_seed(5), 0, 0 };
+  for (guint32 seed = 1; seed <= 60; seed++) {
+    GameOptions o = { TRUE, TRUE, TRUE };
+    Game *g = game_new(2 + seed % 3, names, &o, seed);
+    game_run(g, &io, &c);
+    game_free(g);
+  }
+  g_test_message("%d drops, %d of a shared assistant", c.drops, c.shared_drops);
+  g_assert_cmpint(c.shared_drops, >, 50);
+  g_rand_free(c.rng);
+}
+
 static void
 test_weights_file(void)
 {
@@ -565,6 +637,7 @@ main(int argc, char **argv)
   g_test_add_func("/engine/replay", test_replay);
   g_test_add_func("/engine/setup-options", test_setup_options);
   g_test_add_func("/engine/tiebreak", test_tiebreak);
+  g_test_add_func("/engine/assistant-stack", test_assistant_stack);
   g_test_add_func("/planner/weights-file", test_weights_file);
   g_test_add_func("/planner/games", test_planner_games);
   return g_test_run();

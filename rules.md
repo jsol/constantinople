@@ -1,7 +1,7 @@
 # Rules
 
 ## Basics
-Each player takes a turn, one at the time, in order, until someone gets 6 rubies. Then the turn is completed, so that each player has the same ammount of moves, and the one with the most rubies wins, with coins being the tiebreaker. If coins are also tied, then the most goods win. Still tied, then the most Caravansery cards remaining wins. If that is tied, then it is a true tie. Coffee and guild cards are not tiebreakers.
+Each player takes a turn, one at the time, in order, until someone gets 6 rubies. Then the turn is completed, so that each player has the same amount of moves, and the one with the most rubies wins, with coins being the tiebreaker. If coins are also tied, then the most goods win. Still tied, then the most Caravansery cards remaining wins. If that is tied, then it is a true tie. Coffee and guild cards are not tiebreakers.
 
 The game is played with 2-5 players.
 
@@ -29,9 +29,11 @@ Guild cards and the number of Caravancery cards, but not which cards they are.
 ## Taking a turn
 A player has a merchant that they move between the locations on the board, 1-2 steps each move. Each merchant has 4 assistants, that has to be left on a location in order to do the action. To do the action is optional. If an assistant is already on the location then the assistant is collected back, instead of an assistant being dropped, and the player gets to take actions.
 
-If another merchant is on the location, then each other merchant must be payed 2 coins before taking the action.
+The assistants of a merchant is a stack, so the last assistant in is the first assistant out (this is relevant when using shared assistants).
 
-If an Encounter is on the location the player gets to utilize it AFTER taking a location action. 
+If another merchant is on the location, then each other merchant must be paid 2 coins before taking the action.
+
+If an Encounter is on the location the player gets to utilize it AFTER taking a location action.
 
 If another players cousin is on the location (and the location is NOT the Jail), then that cousin MUST be sent back, and the active player gets either a Caravan card (from the draw pile), or 3 coins as a reward.
 

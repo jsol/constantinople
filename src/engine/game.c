@@ -580,13 +580,40 @@ exclusive_on_board(Game *g, int pi)
   return n;
 }
 
+/* Assistant i comes to pi's merchant, on top of its stack. */
+void
+hold_assistant(Game *g, int i, int pi)
+{
+  g->asst[i].loc = 0;
+  g->asst[i].holder = pi;
+  g->asst[i].seq = ++g->asst_seq;
+}
+
+/* The assistant pi leaves next: the one on top of the stack, or -1.  The
+ * player's own assistants are all alike, so when one of them is on top it
+ * is always the same one (the last in the table). */
+int
+top_assistant(Game *g, int pi)
+{
+  int top = -1;
+  for (int i = 0; i < g->nasst; i++) {
+    Assistant *a = &g->asst[i];
+    if (a->loc == 0 && a->holder == pi && (top < 0 || a->seq > g->asst[top].seq))
+      top = i;
+  }
+  if (top >= 0 && g->asst[top].exclusive)
+    for (int i = 0; i < g->nasst; i++)
+      if (g->asst[i].loc == 0 && g->asst[i].holder == pi && g->asst[i].exclusive)
+        top = i;
+  return top;
+}
+
 static void
 return_assistant(Game *g, int pi, int i)
 {
   glog(g, "%s's assistant returns from the %s.", g->p[pi].name,
        loc_names[g->asst[i].loc]);
-  g->asst[i].loc = 0;
-  g->asst[i].holder = pi;
+  hold_assistant(g, i, pi);
 }
 
 static void
@@ -625,9 +652,8 @@ add_assistant(Game *g, int pi)
     return;
   Assistant *a = &g->asst[g->nasst++];
   a->owner = pi;
-  a->holder = pi;
-  a->loc = 0;
   a->exclusive = TRUE;
+  hold_assistant(g, g->nasst - 1, pi);
   glog(g, "%s gains an extra assistant.", g->p[pi].name);
 }
 
@@ -942,8 +968,7 @@ h_assistant_phase(Game *g, Frame *f)
     for (int i = 0; i < g->nasst; i++) {
       Assistant *a = &g->asst[i];
       if (a->owner == pi && a->exclusive && a->loc == loc) {
-        a->loc = 0;
-        a->holder = pi;
+        hold_assistant(g, i, pi);
         glog(g, "%s picks up their assistant.", p->name);
         return done(g, TRUE);
       }
@@ -952,23 +977,25 @@ h_assistant_phase(Game *g, Frame *f)
     return RUN;
   }
   if (!answered(g)) {
-    int held_excl = -1, held_shared = -1, shared_here = -1;
-    for (int i = 0; i < g->nasst; i++) {
-      Assistant *a = &g->asst[i];
-      if (a->loc == 0 && a->holder == pi) {
-        if (a->exclusive)
-          held_excl = i;
-        else
-          held_shared = i;
-      }
-      if (a->loc == loc && !a->exclusive)
+    int top = top_assistant(g, pi), shared_here = -1;
+    for (int i = 0; i < g->nasst; i++)
+      if (g->asst[i].loc == loc && !g->asst[i].exclusive)
         shared_here = i;
-    }
     ask_begin(g, pi, "Leave an assistant at the %s to carry out its action?", loc_names[loc]);
-    if (held_excl >= 0)
-      ask_add(g, O_DROP, held_excl, 0, "Leave an assistant here")->value = 5;
-    if (held_shared >= 0)
-      ask_add(g, O_DROP, held_shared, 0, "Leave the shared assistant here")->value = 4;
+    if (top >= 0) {
+      /* The assistant on top of the stack: there is no choosing which. */
+      Assistant *t = &g->asst[top];
+      if (!t->exclusive && t->owner == pi)
+        ask_add(g, O_DROP, top, 0, "Leave your shared assistant here")->value = 4;
+      else if (!t->exclusive)
+        ask_add(g, O_DROP, top, 0, "Leave %s's shared assistant here", g->p[t->owner].name)
+          ->value = 4;
+      else if (g->opts.shared_assistant && !p->placed_any)
+        ask_add(g, O_DROP, top, 0, "Leave an assistant here (your first: it becomes shared)")
+          ->value = 5;
+      else
+        ask_add(g, O_DROP, top, 0, "Leave an assistant here")->value = 5;
+    }
     if (shared_here >= 0)
       ask_add(g, O_PICKUP, shared_here, 0, "Pick up the shared assistant here")->value = 6;
     ask_add(g, O_END_TURN, 0, 0, "End the turn without an action");
@@ -987,14 +1014,18 @@ h_assistant_phase(Game *g, Frame *f)
     if (g->opts.shared_assistant && !p->placed_any && a->exclusive) {
       a->exclusive = FALSE;
       glog(g, "%s leaves their shared assistant at the %s.", p->name, loc_names[loc]);
+    } else if (!a->exclusive && a->owner == pi) {
+      glog(g, "%s leaves their shared assistant at the %s.", p->name, loc_names[loc]);
+    } else if (!a->exclusive) {
+      glog(g, "%s leaves %s's shared assistant at the %s.", p->name, g->p[a->owner].name,
+           loc_names[loc]);
     } else {
       glog(g, "%s leaves an assistant at the %s.", p->name, loc_names[loc]);
     }
     p->placed_any = TRUE;
     return done(g, TRUE);
   case O_PICKUP:
-    a->loc = 0;
-    a->holder = pi;
+    hold_assistant(g, o.a, pi);
     glog(g, "%s picks up the shared assistant.", p->name);
     return done(g, TRUE);
   default:
@@ -1533,9 +1564,9 @@ game_new(int nplayers, const char *const *names, const GameOptions *options, gui
     p->guild = g_array_new(FALSE, FALSE, sizeof(int));
     for (int k = 0; k < 4; k++) {
       Assistant *a = &g->asst[g->nasst++];
-      a->owner = a->holder = i;
-      a->loc = 0;
+      a->owner = i;
       a->exclusive = TRUE;
+      hold_assistant(g, g->nasst - 1, i);
     }
     int c = pop_card(g, g->cdeck, g->cdisc, C_UNKNOWN);
     g_array_append_val(p->caravan, c);
