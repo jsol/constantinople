@@ -346,4 +346,6 @@ in the engine.
 
 **End of game**
 
-- **Tie:** if players are equal on rubies and coins, they share the win.
+- **Tie:** most rubies wins; then most coins, then most goods (coffee does not
+  count), then most Caravansery cards left. Players equal on all four share
+  the win. Guild cards do not count.

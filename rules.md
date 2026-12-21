@@ -1,7 +1,7 @@
 # Rules
 
 ## Basics
-Each player takes a turn, one at the time, in order, until someone gets 6 rubies. Then the turn is completed, so that each player has the same ammount of moves, and the one with the most rubies wins, with coins being the tiebreaker.
+Each player takes a turn, one at the time, in order, until someone gets 6 rubies. Then the turn is completed, so that each player has the same ammount of moves, and the one with the most rubies wins, with coins being the tiebreaker. If coins are also tied, then the most goods win. Still tied, then the most Caravansery cards remaining wins. If that is tied, then it is a true tie. Coffee and guild cards are not tiebreakers.
 
 The game is played with 2-5 players.
 
@@ -18,7 +18,7 @@ A player has
 - between 0-250 Guild cards
 - between 0-8 rubies
 
-for resources, with everything started at 0, exept coins
+for resources, with everything started at 0, except coins
 where the first player starts with 2, the second with 3, third with 4 and so on, and caravansery cards where each player starts with a random one.
 
 Each player start with a merchant at the Fountain, 4 assistants attached to the merchant, and a Cousin at the Jail location.

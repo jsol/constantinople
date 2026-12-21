@@ -1346,23 +1346,70 @@ h_turn(Game *g, Frame *f)
   }
 }
 
+/* The order players are ranked in at the end: rubies, then coins, then
+ * goods (not coffee), then Caravansery cards left.  Equal on all four is a
+ * true tie.  Guild cards and coffee do not count. */
+#define NRANK 4
 static void
+rank_key(Game *g, int i, int key[NRANK])
+{
+  Player *p = &g->p[i];
+  key[0] = p->rubies;
+  key[1] = p->coins;
+  key[2] = goods_total(p);
+  key[3] = (int) p->caravan->len;
+}
+
+/* Compares two rank keys: > 0 when a ranks higher.  *depth is set to the
+ * index of the first key that differs (NRANK when they are equal). */
+static int
+rank_cmp(const int a[NRANK], const int b[NRANK], int *depth)
+{
+  for (int k = 0; k < NRANK; k++)
+    if (a[k] != b[k]) {
+      *depth = k;
+      return a[k] > b[k] ? 1 : -1;
+    }
+  *depth = NRANK;
+  return 0;
+}
+
+void
 finish(Game *g)
 {
-  int best_r = -1, best_c = -1;
-  for (int i = 0; i < g->n; i++) {
-    Player *p = &g->p[i];
-    if (p->rubies > best_r || (p->rubies == best_r && p->coins > best_c)) {
-      best_r = p->rubies;
-      best_c = p->coins;
-    }
+  int best[NRANK], key[NRANK], depth;
+  rank_key(g, 0, best);
+  for (int i = 1; i < g->n; i++) {
+    rank_key(g, i, key);
+    if (rank_cmp(key, best, &depth) > 0)
+      memcpy(best, key, sizeof best);
   }
+  /* How far down the order it went to beat the closest other player. */
+  int deciding = 0;
   g->winners = 0;
-  for (int i = 0; i < g->n; i++)
-    if (g->p[i].rubies == best_r && g->p[i].coins == best_c) {
+  for (int i = 0; i < g->n; i++) {
+    rank_key(g, i, key);
+    if (rank_cmp(key, best, &depth) == 0)
       g->winners |= 1u << i;
-      glog(g, "%s wins with %d rubies and %d coins!", g->p[i].name, best_r, best_c);
-    }
+    else
+      deciding = MAX(deciding, depth);
+  }
+  for (int i = 0; i < g->n; i++) {
+    if (!(g->winners & (1u << i)))
+      continue;
+    const char *name = g->p[i].name;
+    if (deciding <= 1)
+      glog(g, "%s wins with %d rubies and %d coins!", name, best[0], best[1]);
+    else if (deciding == 2)
+      glog(g, "%s wins with %d rubies and %d coins, and %d goods as the tiebreaker!", name,
+           best[0], best[1], best[2]);
+    else
+      glog(g, "%s wins with %d rubies, %d coins and %d goods, and %d Caravansery cards as "
+              "the tiebreaker!",
+           name, best[0], best[1], best[2], best[3]);
+  }
+  if (__builtin_popcount(g->winners) > 1)
+    glog(g, "It is a tie: equal on rubies, coins, goods and Caravansery cards.");
   g->ended = TRUE;
   g->prompt_seat = -1;
   g->nopts = 0;

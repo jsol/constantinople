@@ -1,7 +1,7 @@
 /* Plays many complete games with bots and checks the engine's invariants
  * after every decision. */
 #include "bot/strategy.h"
-#include "engine/game.h"
+#include "engine/game-private.h"
 #include "engine/planner.h"
 
 #include <glib/gstdio.h>
@@ -491,6 +491,50 @@ test_setup_options(void)
     }
 }
 
+/* The ranking at the end: rubies, coins, goods (not coffee), Caravansery
+ * cards; equal on all of them is a tie.  Guild cards do not count. */
+static guint
+winners_of(const int stats[3][6])
+{
+  static const char *const names[] = { "A", "B", "C" };
+  Game *g = game_new(3, names, NULL, 1);
+  for (int i = 0; i < 3; i++) {
+    Player *p = &g->p[i];
+    p->rubies = stats[i][0];
+    p->coins = stats[i][1];
+    memset(p->goods, 0, sizeof p->goods);
+    p->goods[i % NGOODS] = stats[i][2];
+    p->coffee = stats[i][3];
+    g_array_set_size(p->caravan, stats[i][4]);
+    g_array_set_size(p->guild, stats[i][5]);
+  }
+  finish(g);
+  g_assert_true(game_is_over(g));
+  guint w = game_winners(g);
+  int n;
+  const char *const *log = game_log(g, &n);
+  g_test_message("%s", log[n - 1]);
+  game_free(g);
+  return w;
+}
+
+static void
+test_tiebreak(void)
+{
+  /* rubies, coins, goods, coffee, caravan cards, guild cards */
+  const int rubies[3][6] = { { 6, 1, 0, 0, 0, 0 }, { 5, 90, 2, 9, 9, 9 }, { 4, 0, 0, 0, 0, 0 } };
+  g_assert_cmpuint(winners_of(rubies), ==, 1u << 0);
+  const int coins[3][6] = { { 6, 10, 0, 0, 0, 0 }, { 6, 12, 0, 0, 0, 0 }, { 5, 50, 2, 0, 0, 0 } };
+  g_assert_cmpuint(winners_of(coins), ==, 1u << 1);
+  const int goods[3][6] = { { 6, 10, 2, 0, 0, 0 }, { 6, 10, 1, 9, 9, 9 }, { 6, 9, 2, 0, 9, 0 } };
+  g_assert_cmpuint(winners_of(goods), ==, 1u << 0);
+  const int cards[3][6] = { { 6, 10, 2, 0, 1, 0 }, { 6, 10, 2, 0, 0, 5 }, { 6, 10, 2, 0, 3, 0 } };
+  g_assert_cmpuint(winners_of(cards), ==, 1u << 2);
+  /* Coffee and Guild cards decide nothing. */
+  const int tie[3][6] = { { 6, 10, 2, 9, 1, 0 }, { 6, 10, 2, 0, 1, 7 }, { 6, 10, 1, 0, 1, 0 } };
+  g_assert_cmpuint(winners_of(tie), ==, (1u << 0) | (1u << 1));
+}
+
 static void
 test_weights_file(void)
 {
@@ -520,6 +564,7 @@ main(int argc, char **argv)
   g_test_add_func("/engine/golden", test_golden_games);
   g_test_add_func("/engine/replay", test_replay);
   g_test_add_func("/engine/setup-options", test_setup_options);
+  g_test_add_func("/engine/tiebreak", test_tiebreak);
   g_test_add_func("/planner/weights-file", test_weights_file);
   g_test_add_func("/planner/games", test_planner_games);
   return g_test_run();

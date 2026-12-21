@@ -366,6 +366,8 @@ Res done(Game *g, int ret);
 void game_resume(Game *g);
 /* Builds the pending prompt again from the state (after a restore). */
 gboolean rebuild_prompt(Game *g);
+/* Ends the game: ranks the players and logs the winners. */
+void finish(Game *g);
 
 int die(Game *g);
 int random_below(Game *g, int n);
