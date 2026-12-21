@@ -23,6 +23,12 @@
     <category>BoardGame</category>
   </categories>
   <releases>
+    <release version="0.3.0" date="2026-12-21">
+      <description>
+        <p>A merchant's assistants are a stack: the last one to arrive is left first, and
+        the button says when it is a shared assistant.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-21">
       <description>
         <p>Each optional setup rule is its own choice, the whole game log can be saved
